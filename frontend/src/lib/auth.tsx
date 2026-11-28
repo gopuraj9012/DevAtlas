@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, getToken, setToken, type AuthResponse, type User } from "@/lib/api";
+import { api, ApiError, getToken, setToken, type AuthResponse, type User } from "@/lib/api";
 
 interface AuthState {
   user: User | null;
@@ -27,10 +27,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!getToken()) return;
-    api<User>("/auth/me")
-      .then(setUser)
-      .catch(() => setToken(null))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    // Keep the session through an API restart: only a 401 means the token is bad.
+    const check = async () => {
+      for (let attempt = 0; attempt < 10 && !cancelled; attempt++) {
+        try {
+          const me = await api<User>("/auth/me");
+          if (!cancelled) setUser(me);
+          return;
+        } catch (e) {
+          if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+            setToken(null);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    };
+    check().finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

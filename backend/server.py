@@ -182,6 +182,7 @@ async def lifespan(_: FastAPI):
     state["db"] = client[DB_NAME]
     await ensure_indexes(state["db"])
     await seed_all(state["db"])
+    await refresh_code_articles(state["db"])
     yield
     client.close()
 
@@ -1239,6 +1240,7 @@ def code_map_article(codebase: str, name: str, code: dict, project: str) -> dict
         f"| AJAX / fetch calls | {s['ajax_calls']} |", f"| Calls resolved inside the codebase | {s['calls_resolved']} |",
         "", "## Layers", "", "| Layer | Types |", "|---|---|",
     ] + [f"| {k} | {v} |" for k, v in sorted(s["layers"].items())]
+    lines += _code_detail_sections(code)
     rows = []
     for t in sorted(code["types"], key=lambda t: t["name"]):
         if t["layer"] != "Controller":
@@ -1256,6 +1258,113 @@ def code_map_article(codebase: str, name: str, code: dict, project: str) -> dict
     return {"slug": f"{codebase}-code-map", "title": f"{name}: code map", "section": "architecture", "system": "both", "project": project,
             "summary": f"{s['types']} types, {s['methods']} methods, {s['actions']} actions and {s['view_files']} views, with callers and front-end links.",
             "tags": ["imported", "code-map"], "source_md": "\n".join(lines)}
+
+
+UI_KIND_LABEL = {
+    "actionlink": "ActionLink", "url_action": "Url.Action", "form": "form", "child_action": "child action", "ajax_actionlink": "Ajax.ActionLink",
+    "tag_helper": "asp-action link", "page_link": "page link", "href": "link", "ajax": "AJAX", "fetch": "fetch", "page_method": "PageMethods",
+    "event": "control event", "lifecycle": "page lifecycle", "page_handler": "page request", "postback": "postback",
+}
+MAX_ARTICLE_ROWS = 600
+
+
+def _cell(items: list[str], limit: int = 8) -> str:
+    """One table cell: a short comma-separated list, safe for pipe tables."""
+    items = [str(i).replace("|", "/").replace("\n", " ") for i in items if i]
+    if not items:
+        return "-"
+    more = f" +{len(items) - limit} more" if len(items) > limit else ""
+    return ", ".join(items[:limit]) + more
+
+
+def _short(mid: str) -> str:
+    head = mid.split("(")[0].split(".")
+    return ".".join(head[-2:]) if len(head) >= 2 else mid
+
+
+def _code_detail_sections(code: dict) -> list[str]:
+    """The per-type, per-method, per-property and per-view tables behind the 'At a glance' numbers."""
+    types = sorted(code["types"], key=lambda t: (t["layer"], t["name"]))
+    out: list[str] = []
+
+    rows = [f"| `{t['name']}` {t['kind']} | {t['layer']} | {_cell(t['bases'])} | {_cell([x.rsplit('.', 1)[-1] for x in t['dependencies']])} | "
+            f"{_cell([x.rsplit('.', 1)[-1] for x in t['used_by']])} |" for t in types]
+    out += ["", f"## Classes and interfaces ({len(rows)})", "",
+            "| Type | Layer | Inherits / implements | Injected dependencies | Used by |", "|---|---|---|---|---|"] + rows[:MAX_ARTICLE_ROWS]
+
+    def ui(c: dict) -> str:
+        return f"{UI_KIND_LABEL.get(c.get('ui_kind', ''), c.get('ui_kind', 'UI'))} in {c.get('view', '').rsplit('/', 1)[-1]} L{c['line']}"
+
+    total = sum(1 for t in types for m in t["members"] if m["kind"] in ("method", "constructor"))
+    out += ["", f"## Methods ({total})", "",
+            "Grouped by class. **Called by** = methods in this codebase that call it. **Calls** = methods it calls here (framework calls left out). "
+            "**Returns** = the view, partial or action an action result leads to. **Front end** = views, forms, scripts and controls that reach it."]
+    shown = 0
+    for t in types:
+        methods = [m for m in t["members"] if m["kind"] in ("method", "constructor")]
+        if not methods or shown >= MAX_ARTICLE_ROWS:
+            continue
+        out += ["", f"**{t['name']}** · {t['layer']} · `{t['file'].rsplit('/', 1)[-1]}`", ""]
+        items = []
+        for m in methods:
+            calls = list(dict.fromkeys(_short(x) for c in m.get("calls", []) for x in c["targets"][:2] if c["targets"]))
+            results = [f"{r['kind'].replace('_', ' ')} {(r.get('view') or r.get('target_label') or '').rsplit('/', 1)[-1]}".strip() for r in m.get("results", [])]
+            parts = [f"`{m['signature']}` (line {m['line']})"]
+            parts.append(f"**Called by:** {_cell([c['label'] for c in m.get('called_by', [])])}")
+            parts.append(f"**Calls:** {_cell(calls)}")
+            if results:
+                parts.append(f"**Returns:** {_cell(results, 4)}")
+            if m.get("http"):
+                parts.append(f"**Route:** `{(', '.join(m['http']['verbs']) or 'ANY')} {m['http']['routes'][0]}`")
+            parts.append(f"**Front end:** {_cell([ui(c) for c in m.get('ui_callers', [])], 6)}")
+            items.append("- " + " · ".join(parts))
+            shown += 1
+        out += items
+    if total > shown:
+        out += ["", f"> [info] {total - shown} more methods", "> Open the Code map tab or download the deep doc for the rest."]
+
+    rows = []
+    for t in types:
+        for m in t["members"]:
+            if m["kind"] == "property":
+                rows.append(f"| `{t['name']}.{m['name']}` | `{m.get('type', '')}` | {_cell(m.get('accessors', []))} | {_cell([c['label'] for c in m.get('called_by', [])])} |")
+    if rows:
+        out += ["", f"## Properties ({len(rows)})", "", "| Property | Type | Access | Used by |", "|---|---|---|---|"] + rows[:MAX_ARTICLE_ROWS]
+
+    vitems = []
+    for v in sorted(code["views"], key=lambda v: v["path"]):
+        if v["kind"] in ("viewimports",):
+            continue
+        links = [f"{UI_KIND_LABEL.get(ln['kind'], ln['kind'])} → {', '.join(_short(x) for x in ln['targets'][:2]) or (ln.get('view_target') or '').rsplit('/', 1)[-1] or 'unmatched'}"
+                 for ln in v.get("links", [])]
+        events = [f"{e['control'] or e['control_type']} {e['event']} → {e['handler']}" for e in v.get("events", [])]
+        parts = [f"`{v['path']}` ({v['kind'].replace('_', ' ')})"]
+        if v.get("rendered_by"):
+            parts.append(f"**Rendered by:** {_cell([r['label'] for r in v['rendered_by']])}")
+        if v.get("layout_resolved") or v.get("layout"):
+            parts.append(f"**Layout:** {(v.get('layout_resolved') or v.get('layout')).rsplit('/', 1)[-1]}")
+        if links or events:
+            parts.append(f"**Links, forms, AJAX and events:** {_cell(links + events, 6)}")
+        vitems.append("- " + " · ".join(parts))
+    if vitems:
+        out += ["", f"## Views, pages and scripts ({len(vitems)})", ""] + vitems[:MAX_ARTICLE_ROWS]
+    return out
+
+
+async def refresh_code_articles(db) -> int:
+    """Rebuild the code-map article of every stored codebase from its stored map (no re-import needed)."""
+    n = 0
+    async for meta in db.code_meta.find({}):
+        types = await db.code_types.find({"codebase": meta["codebase"]}, {"_id": 0}).to_list(20000)
+        views = await db.code_views.find({"codebase": meta["codebase"]}, {"_id": 0}).to_list(20000)
+        art = await db.articles.find_one({"slug": f"{meta['codebase']}-code-map"})
+        if not art:
+            continue
+        a = code_map_article(meta["codebase"], meta["name"], {"types": types, "views": views, "stats": meta["stats"]}, art.get("project") or meta["name"])
+        blocks = md_to_blocks(a["source_md"])
+        await db.articles.update_one({"_id": art["_id"]}, {"$set": {"source_md": a["source_md"], "blocks": blocks, "summary": a["summary"], "read_minutes": read_minutes(blocks)}})
+        n += 1
+    return n
 
 
 async def _codebase_for(slug: str) -> tuple[dict, dict]:

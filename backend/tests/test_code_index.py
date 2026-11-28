@@ -225,3 +225,14 @@ def test_code_map_api(client, maintainer, member):
     assert client.get("/api/projects/atlas-core/code", headers=h).status_code == 404
     art = client.get("/api/articles/shop-code-map", headers=h).json()
     assert "Controllers, actions and views" in art["source_md"]
+
+
+def test_code_map_article_lists_every_method(client, member):
+    art = client.get("/api/articles/shop-code-map", headers=member["headers"]).json()
+    md = art["source_md"]
+    assert "## Methods (" in md and "## Classes and interfaces (" in md and "## Views, pages and scripts (" in md
+    row = next(line for line in md.splitlines() if line.startswith("- `public void Send("))
+    assert "**Called by:** HomeController.Contact" in row and "ContactRepository.Save" in row  # called by + calls
+    contact = [line for line in md.splitlines() if line.startswith("- `public ActionResult Contact(")]
+    assert any("ActionLink in _Layout.cshtml" in r for r in contact) and any("**Returns:** view Contact.cshtml" in r for r in contact)
+    assert any(b["type"] == "ul" for b in art["blocks"]) and any(b["type"] == "table" for b in art["blocks"])
