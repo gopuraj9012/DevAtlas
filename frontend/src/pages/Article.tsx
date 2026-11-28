@@ -97,7 +97,7 @@ export default function Article() {
         <div className="mx-auto max-w-[720px] space-y-4"><Skeleton className="h-4 w-48" /><Skeleton className="h-10 w-3/4" /><Skeleton className="h-4 w-64" /><Skeleton className="h-72" /></div>
       )}
       {a && (
-        <article className="mx-auto max-w-[720px]">
+        <article className={cn("mx-auto", a.tags.includes("code-map") ? "max-w-[1000px]" : "max-w-[720px]")}>
           <nav aria-label="Breadcrumb" className="mb-4 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
             <SystemDot system={a.system} label={false} />
             <span>{a.project ?? SYSTEM_LABEL[a.system]}</span>

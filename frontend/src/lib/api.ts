@@ -107,7 +107,19 @@ export type Block =
   | { type: "callout"; tone: "info" | "warn" | "danger"; title: string; text: string }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "figure"; caption: string; nodes: string[] }
-  | { type: "compare"; title: string; note?: string; legacy: CodeSample; modern: CodeSample };
+  | { type: "compare"; title: string; note?: string; legacy: CodeSample; modern: CodeSample }
+  | MethodsBlock;
+
+export interface MethodRef { id: string; label: string; confidence: string; line: number; kind?: string }
+export interface MethodCard {
+  id: string; name: string; kind: string; signature: string; line: number; is_action: boolean; verbs: string[]; route: string | null;
+  returns: { kind: string; label: string; view: string | null; targets: string[] }[];
+  called_by: MethodRef[]; calls: MethodRef[]; front_end: { kind: string; label: string; view: string; line: number }[];
+}
+export interface MethodsBlock {
+  type: "methods"; project: string | null;
+  groups: { type_id: string; type: string; layer: string; file: string; methods: MethodCard[] }[];
+}
 
 export interface ArticleSummary {
   id: string; slug: string; doc_id: string; title: string; section: string; system: Scope;

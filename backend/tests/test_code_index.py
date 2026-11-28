@@ -235,4 +235,10 @@ def test_code_map_article_lists_every_method(client, member):
     assert "**Called by:** HomeController.Contact" in row and "ContactRepository.Save" in row  # called by + calls
     contact = [line for line in md.splitlines() if line.startswith("- `public ActionResult Contact(")]
     assert any("ActionLink in _Layout.cshtml" in r for r in contact) and any("**Returns:** view Contact.cshtml" in r for r in contact)
-    assert any(b["type"] == "ul" for b in art["blocks"]) and any(b["type"] == "table" for b in art["blocks"])
+    mb = next(b for b in art["blocks"] if b["type"] == "methods")
+    assert mb["project"] == "shop-web"
+    send = next(m for g in mb["groups"] if g["type"] == "ContactService" for m in g["methods"] if m["name"] == "Send")
+    assert any(c["label"] == "HomeController.Contact" for c in send["called_by"]) and any("ContactRepository.Save" in c["label"] for c in send["calls"])
+    contact = [m for g in mb["groups"] if g["type"] == "HomeController" for m in g["methods"] if m["name"] == "Contact"]
+    assert any(f["label"] == "ActionLink" and f["view"].endswith("_Layout.cshtml") for m in contact for f in m["front_end"])
+    assert any(r["kind"] == "view" and r["label"] == "Contact.cshtml" for m in contact for r in m["returns"])

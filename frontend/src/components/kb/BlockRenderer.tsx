@@ -5,6 +5,7 @@ import { slugify } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { CodeBlock } from "./CodeBlock";
 import { SplitCompare } from "./SplitCompare";
+import { MethodsBlock } from "./MethodsBlock";
 
 /** Inline formatting: `code` and **bold** only. Article text is data, never HTML. */
 export function Inline({ text }: { text: string }) {
@@ -91,6 +92,8 @@ export function BlockView({ block }: { block: Block }) {
       );
     case "compare":
       return <SplitCompare className="my-6" title={block.title} note={block.note} legacy={block.legacy} modern={block.modern} />;
+    case "methods":
+      return <MethodsBlock block={block} />;
     default:
       return null;
   }
