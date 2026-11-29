@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections import defaultdict, deque
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -42,6 +43,7 @@ from analysis import (  # noqa: E402
     recall as recall_analysis, remember as remember_analysis, run_analysis,
 )
 from report import build_pdf  # noqa: E402
+from codeqa import CodeGraph, QAError, ai_available, ask_claude  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, build_code_index, methods_block, to_markdown as code_to_markdown  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
 from impact import build_graph  # noqa: E402
@@ -271,6 +273,7 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "session_days": 7,
     "import_sources": list(IMPORT_SOURCES),
     "public_analysis": True,        # quick analysis of small apps without signing in (never saved)
+    "ai_enabled": True,             # "Ask the codebase" answers from Claude (needs ANTHROPIC_API_KEY)
     "updated_at": None,
     "updated_by": None,
 }
@@ -329,7 +332,8 @@ async def health():
 async def auth_config():
     """What the sign-in page and import screen need to know. Contains no secrets."""
     s = await get_settings()
-    return {"signup_mode": s["signup_mode"], "allowed_domains": s["allowed_domains"], "import_sources": s["import_sources"], "public_analysis": s["public_analysis"]}
+    return {"signup_mode": s["signup_mode"], "allowed_domains": s["allowed_domains"], "import_sources": s["import_sources"], "public_analysis": s["public_analysis"],
+            "ai": s["ai_enabled"] and ai_available()}
 
 
 async def _valid_invite(code: str, email: str) -> dict:
@@ -406,6 +410,7 @@ class SettingsIn(BaseModel):
     session_days: int | None = Field(default=None, ge=1, le=90)
     import_sources: list[Literal["folder", "archive", "github", "bitbucket", "git"]] | None = None
     public_analysis: bool | None = None
+    ai_enabled: bool | None = None
 
 
 class InviteIn(BaseModel):
@@ -1438,6 +1443,76 @@ async def code_search(slug: str, q: str = Query("", max_length=100)):
     async for v in db.code_views.find({"codebase": meta["codebase"], "path": rx}, {"_id": 0, "path": 1, "name": 1}).limit(50):
         hits.append({"type": None, "member": None, "view": v["path"], "label": v["name"], "layer": "View"})
     return hits[:100]
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+    history: list[dict] = Field(default_factory=list, max_length=12)
+
+
+_graph_cache: dict[str, tuple[str, CodeGraph]] = {}
+_ask_hits: dict[str, deque] = defaultdict(deque)
+ASK_RATE, ASK_WINDOW = 40, 3600
+
+
+async def _code_graph(meta: dict) -> CodeGraph:
+    stamp = iso(meta["generated_at"])
+    cached = _graph_cache.get(meta["codebase"])
+    if cached and cached[0] == stamp:
+        return cached[1]
+    db = get_db()
+    types = await db.code_types.find({"codebase": meta["codebase"]}, {"_id": 0}).to_list(20000)
+    views = await db.code_views.find({"codebase": meta["codebase"]}, {"_id": 0}).to_list(20000)
+    names = [p["name"] for p in await db.projects.find({"codebase": meta["codebase"]}, {"name": 1}).to_list(500)]
+    arts = await db.articles.find({"project": {"$in": names}}, {"_id": 0, "slug": 1, "title": 1, "summary": 1, "source_md": 1}).to_list(500)
+    graph = CodeGraph(types, views, arts)
+    _graph_cache[meta["codebase"]] = (stamp, graph)
+    return graph
+
+
+def _claude():
+    if "claude" not in state:
+        import anthropic
+        state["claude"] = anthropic.AsyncAnthropic()
+    return state["claude"]
+
+
+@api_router.post("/projects/{slug}/ask")
+async def ask_codebase(slug: str, body: AskIn, user: dict = Depends(current_user)):
+    project, meta = await _codebase_for(slug)
+    now_t = datetime.now(timezone.utc).timestamp()
+    q = _ask_hits[user["id"]]
+    while q and q[0] < now_t - ASK_WINDOW:
+        q.popleft()
+    if len(q) >= ASK_RATE:
+        raise HTTPException(429, f"You can ask {ASK_RATE} questions an hour. Try again later.")
+    q.append(now_t)
+    graph = await _code_graph(meta)
+    pack, refs = await asyncio.to_thread(graph.pack, body.question)
+    settings = await get_settings()
+    use_ai = settings["ai_enabled"] and ai_available() and bool(refs)
+    usage = None
+    if use_ai:
+        try:
+            data, usage = await ask_claude(_claude(), body.question, pack, meta["name"], body.history)
+        except QAError as e:
+            raise HTTPException(e.status, e.detail)
+    elif not refs:
+        data = {"answer": "I couldn't find anything in this code map that matches the question. Try naming a class, method, page, table or route.",
+                "chain": [], "related": [], "confidence": "low", "follow_ups": []}
+    else:
+        why = "AI answers are switched off by an owner." if not settings["ai_enabled"] else "AI answers need ANTHROPIC_API_KEY in backend/.env."
+        data = {"answer": f"{why} Here is the part of the code map that matches your question, ordered from the front end down to data access.",
+                "chain": graph.plain_chain(refs), "related": [], "confidence": "low", "follow_ups": []}
+    chain = [c for c in data.get("chain", []) if isinstance(c, dict) and c.get("node") in refs]
+    related = [r for r in data.get("related", []) if r in refs and r not in {c["node"] for c in chain}]
+    await get_db().ai_usage.insert_one({
+        "at": now(), "user_id": user["id"], "user_name": user["name"], "codebase": meta["codebase"], "project": project["slug"],
+        "question": body.question[:300], "ai": use_ai, "nodes": len(refs), **(usage or {}),
+    })
+    return {"answer": data.get("answer", ""), "chain": chain, "related": related, "confidence": data.get("confidence", "low"),
+            "follow_ups": data.get("follow_ups", [])[:3], "refs": refs, "ai": use_ai, "model": (usage or {}).get("model"),
+            "project": project["slug"], "codebase": meta["codebase"]}
 
 
 @api_router.get("/projects/{slug}/code/export.md")

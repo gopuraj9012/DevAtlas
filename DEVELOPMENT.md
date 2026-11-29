@@ -314,6 +314,7 @@ GITHUB_TOKEN=...     # optional: private repos + higher rate limit
 BITBUCKET_USERNAME=... / BITBUCKET_APP_PASSWORD=... or BITBUCKET_TOKEN=...  # optional: private Bitbucket Cloud
 GIT_HTTP_USERNAME=... / GIT_HTTP_TOKEN=...  # optional: private repos on any https Git host
 GIT_ALLOWED_HOSTS=... # optional: restrict /ingest/git to these hosts
+ANTHROPIC_API_KEY=... # optional: written answers in "Ask the codebase"
 
 # frontend/.env
 VITE_BACKEND_URL=    # managed by the platform, leave it alone

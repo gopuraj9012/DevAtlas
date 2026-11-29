@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight, Box, Braces, ChevronDown, CornerDownRight, Download, FileCode2, FileText, Globe, Layers, LayoutTemplate,
-  Link2, MousePointerClick, Network, PanelTop, Search, Send, Workflow, Zap, type LucideIcon,
+  Link2, MousePointerClick, Network, PanelTop, Search, Send, Sparkles, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -420,6 +420,7 @@ export function CodeMap({ slug }: { slug: string }) {
             </div>
           )}
         </div>
+        <Link to={`/ask?project=${slug}`}><Button><Sparkles /> Ask about this code</Button></Link>
         <Button variant="secondary" onClick={save}><Download /> Download deep doc (.md)</Button>
       </div>
       <p className="text-[12px] text-muted-foreground">

@@ -78,6 +78,14 @@ docker exec devatlas-mongo mongosh devatlas --quiet --eval "db.users.deleteMany(
 - **Small apps, no sign-in:** open http://localhost:5173/quick-analysis (also linked from the sign-in page). Pick a folder or zip (up to 400 source files / 4 MB, or a 5 MB zip), review what was found, press Analyse, and download the PDF report. Nothing is saved. Owners can switch this off in Admin → Settings.
 - **Any size, signed in:** **Analyse codebase** in the sidebar. The analysis runs in memory first; download the PDF, discard it, or (maintainers and owners) press **Save to knowledge base** and confirm to store the projects, docs and code map.
 
+## Ask the codebase
+
+Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.
+
+- It answers from the saved code map and docs, so analyse and save a codebase first.
+- Written answers use Claude. Add `ANTHROPIC_API_KEY=...` to `backend/.env` and restart the API. Without a key (or with AI switched off in Admin → Settings) you still get the matching chain from the code map.
+- Only names, signatures, file paths, line numbers, table names and short doc excerpts are sent to the AI, never source code. Each question is logged with its token use; 40 questions per person per hour.
+
 ## Importing a codebase
 
 Maintainers can open **Import codebase** and pick a folder, upload a `.zip`, or read from GitHub, Bitbucket Cloud or any https Git URL (GitLab, Azure DevOps, Bitbucket Server). Public repositories need nothing; for private ones set the matching token in `backend/.env` (see `.env.example`) and restart the API. The Git options need `git` installed on the machine running the API.

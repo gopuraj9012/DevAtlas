@@ -253,3 +253,10 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - `POST /api/analysis/{id}/save` (maintainer/owner) is the confirmed step: same persistence and audit as `/api/ingest*`, then the analysis is dropped. 404 when expired or not yours.
 - Public, no sign-in (small apps): `POST /api/public/analyze` `{files}` and `POST /api/public/analyze/archive` (multipart) → envelope with `can_save: false`; `GET /api/public/analysis/{id}/report.pdf`. Limits: 400 source files / ~4 MB text, 5 MB zip, 10 runs per hour per client address → 413 / 429. Owners switch it off with setting `public_analysis` (403 when off); `/api/auth/config` exposes it. Public analyses can never be saved.
 - Analyses live 30 minutes in the API process (max 3 per person, 30 total) and are lost on restart.
+
+## Ask the codebase
+
+- `POST /api/projects/{slug}/ask` (signed in) `{question (3-1000 chars), history?: [{role, content}] (max 12)}` → `{answer, chain: [{node, step}], related: [node], confidence: high|medium|low, follow_ups: [str], refs: {nX: {kind: method|property|view|doc, id, type?, label, file, line, layer}}, ai, model, project, codebase}`. `answer` cites nodes as `[nX]`; every node in `chain`/`related` exists in `refs`.
+- 404 when the project has no code map; 429 after 40 questions per user per hour; AI errors map to 502/503 with a readable detail.
+- AI is used only when setting `ai_enabled` is on and `ANTHROPIC_API_KEY` is set (`/api/auth/config` exposes `ai`). Otherwise `ai: false` and the chain is a code-map walk. Each AI call is logged in `ai_usage` (user, project, tokens), never the source.
+- Code map members carry `data_access: [{kind: write|read|proc, target, via: sql|string|ef, line}]`.

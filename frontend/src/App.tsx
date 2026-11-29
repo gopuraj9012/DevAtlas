@@ -24,6 +24,7 @@ import Architecture from "@/pages/Architecture";
 import NotFound from "@/pages/NotFound";
 import Admin from "@/pages/Admin";
 import QuickAnalysis from "@/pages/QuickAnalysis";
+import Ask from "@/pages/Ask";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -61,6 +62,7 @@ const PROTECTED: [string, ReactNode][] = [
   ["/snippets", <Snippets />],
   ["/architecture", <Architecture />],
   ["/admin", <Admin />],
+  ["/ask", <Ask />],
 ];
 
 export default function App() {

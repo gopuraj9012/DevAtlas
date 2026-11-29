@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import * as Collapsible from "@radix-ui/react-collapsible";
 import {
   BookMarked, Boxes, ChevronRight, FileCode2, FileUp, GitCompare, GraduationCap, LayoutDashboard, LogOut, MessageSquareWarning,
-  Network, PanelLeft, UserCog, PencilLine, PieChart, Plus, Rocket, Scale, Search, ShieldCheck, SpellCheck, Users, Workflow, type LucideIcon,
+  Network, PanelLeft, Sparkles, UserCog, PencilLine, PieChart, Plus, Rocket, Scale, Search, ShieldCheck, SpellCheck, Users, Workflow, type LucideIcon,
 } from "lucide-react";
 import { api, type Overview, type Project, type System } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -19,6 +19,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Workspace", items: [
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { to: "/search", label: "Search", icon: Search },
+    { to: "/ask", label: "Ask the codebase", icon: Sparkles },
     { to: "/learning-path", label: "Learning path", icon: GraduationCap },
   ] },
   { group: "Library", items: [

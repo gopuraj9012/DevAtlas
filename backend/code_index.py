@@ -142,12 +142,52 @@ def _walk(node):
         stack.extend(reversed([c for c in n.children if c.type not in ("class_declaration", "interface_declaration", "struct_declaration", "record_declaration")]))
 
 
+SQL_WRITE_RX = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE\s+TABLE)\s+([\[\]\w.]+)", re.I)
+SQL_READ_RX = re.compile(r"\b(?:FROM|JOIN)\s+([\[\]\w.]+)", re.I)
+SQL_EXEC_RX = re.compile(r"\bEXEC(?:UTE)?\s+([\[\]\w.]+)", re.I)
+PROC_NAME_RX = re.compile(r"^(?:\[?dbo\]?\.)?\[?((?:usp|sp|proc|up)_?\w+)\]?$", re.I)
+EF_WRITE = {"Add", "AddAsync", "AddRange", "AddRangeAsync", "Remove", "RemoveRange", "Update", "UpdateRange", "Attach", "ExecuteUpdate",
+            "ExecuteUpdateAsync", "ExecuteDelete", "ExecuteDeleteAsync"}
+EF_CTX_RX = re.compile(r"^(?:this\.)?_?\w*(?:db|context|ctx|dbcontext|entities)\w*\.(\w+)$", re.I)
+SQL_KEYWORDS = {"select", "where", "set", "values", "dual", "the", "a", "an"}
+
+
+def _clean_table(name: str) -> str | None:
+    t = name.strip("[]").split(".")[-1].strip("[]").strip(",;()")
+    if not t or t.lower() in SQL_KEYWORDS or t.startswith("@") or not re.match(r"^[A-Za-z_]\w*$", t):
+        return None
+    return t
+
+
+def _sql_facts(text: str, line: int) -> list[dict]:
+    out = []
+    for m in SQL_WRITE_RX.finditer(text):
+        t = _clean_table(m.group(1))
+        if t:
+            out.append({"kind": "write", "target": t, "via": "sql", "line": line})
+    if not out or re.search(r"\bSELECT\b", text, re.I):
+        for m in SQL_READ_RX.finditer(text):
+            t = _clean_table(m.group(1))
+            if t and re.search(r"\bSELECT\b|\bDELETE\b|\bUPDATE\b", text, re.I):
+                out.append({"kind": "read", "target": t, "via": "sql", "line": line})
+    for m in SQL_EXEC_RX.finditer(text):
+        t = _clean_table(m.group(1))
+        if t:
+            out.append({"kind": "proc", "target": t, "via": "sql", "line": line})
+    if not out:
+        pm = PROC_NAME_RX.match(text.strip())
+        if pm and len(text.strip()) <= 128:
+            out.append({"kind": "proc", "target": pm.group(1), "via": "string", "line": line})
+    return out
+
+
 def _body_facts(body, src: bytes) -> dict:
     """Locals, invocations and object creations inside a method/constructor/accessor body."""
     locals_: dict[str, str] = {}
     calls, news = [], []
     if body is None:
-        return {"locals": locals_, "calls": calls, "news": news}
+        return {"locals": locals_, "calls": calls, "news": news, "data": []}
+    data: list[dict] = []
     for n in _walk(body):
         if n.type == "variable_declaration":
             tnode = n.child_by_field_name("type")
@@ -168,6 +208,10 @@ def _body_facts(body, src: bytes) -> dict:
             tn, nm = n.child_by_field_name("type"), n.child_by_field_name("left")
             if tn is not None and nm is not None and _t(tn, src) != "var":
                 locals_[_t(nm, src)] = _t(tn, src)
+        elif n.type in ("string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression"):
+            txt = _t(n, src)
+            if len(txt) < 4000:
+                data.extend(_sql_facts(re.sub(r'^[@$]*"+|"+$', "", txt), n.start_point[0] + 1))
         elif n.type == "object_creation_expression":
             news.append({"type": _t(n.child_by_field_name("type"), src), "line": n.start_point[0] + 1})
         elif n.type == "invocation_expression":
@@ -202,9 +246,20 @@ def _body_facts(body, src: bytes) -> dict:
                 continue
             if not name:
                 continue
+            ef = EF_CTX_RX.match(recv) if recv else None
+            if ef and ef.group(1)[:1].isupper():
+                data.append({"kind": "write" if name in EF_WRITE else "read", "target": ef.group(1), "via": "ef", "line": n.start_point[0] + 1})
+            elif name in ("Set", "Set<>") and recv and EF_CTX_RX.match(recv + ".x"):
+                pass
             calls.append({"name": name, "recv_kind": recv_kind, "recv": recv, "strings": _strings(args, src)[:3],
                           "argc": len([a for a in (args.named_children if args else []) if a.type == "argument"]), "line": n.start_point[0] + 1})
-    return {"locals": locals_, "calls": calls, "news": news}
+    seen, uniq = set(), []
+    for d in data:
+        key = (d["kind"], d["target"].lower())
+        if key not in seen:
+            seen.add(key)
+            uniq.append(d)
+    return {"locals": locals_, "calls": calls, "news": news, "data": uniq[:40]}
 
 
 def _namespace_of(node, src: bytes, file_ns: str) -> str:
@@ -734,6 +789,8 @@ def build_code_index(files: list[dict]) -> dict:
         t["dependencies"] = sorted({r["full_name"] for r in (resolve_type(d, t) for d in deps) if r is not None})
         for m in t["members"]:
             facts = m.pop("facts", None)
+            if facts and facts.get("data"):
+                m["data_access"] = facts["data"]
             if not facts:
                 continue
             scope = dict(t["fields"])

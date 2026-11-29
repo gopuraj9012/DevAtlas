@@ -220,20 +220,22 @@ function SettingsTab() {
   const [days, setDays] = useState(7);
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [publicAnalysis, setPublicAnalysis] = useState(true);
+  const [aiEnabled, setAiEnabled] = useState(true);
   useEffect(() => {
     if (!q.data) return;
     setMode(q.data.signup_mode); setDomains(q.data.allowed_domains.join(", ")); setDays(q.data.session_days); setSources(q.data.import_sources);
     setPublicAnalysis(q.data.public_analysis);
+    setAiEnabled(q.data.ai_enabled);
   }, [q.data]);
   const save = useMutation({
     mutationFn: () => api<AppSettings>("/admin/settings", {
       method: "PUT",
-      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis },
+      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis, ai_enabled: aiEnabled },
     }),
     onSuccess: () => { refresh(); toast.success("Settings saved"); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save settings"),
   });
-  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis);
+  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis || aiEnabled !== q.data.ai_enabled);
 
   if (q.isLoading) return <ListSkeleton rows={4} />;
   if (q.isError) return <ErrorBanner error={q.error} onRetry={() => q.refetch()} />;
@@ -275,6 +277,17 @@ function SettingsTab() {
           {publicAnalysis ? "On: anyone can analyse a small app at /quick-analysis" : "Off: analysis needs sign-in"}
         </button>
         <p className="mt-2 text-[12px] text-muted-foreground">Small applications only (400 files / 4 MB, 10 runs an hour per address). Results are never saved; they produce a PDF report.</p>
+      </Card>
+      <Card className="p-5">
+        <h2 className="font-semibold">AI answers in “Ask the codebase”</h2>
+        <button type="button" role="switch" aria-checked={aiEnabled} onClick={() => setAiEnabled(!aiEnabled)}
+          className={cn("mt-3 inline-flex h-9 items-center gap-2.5 rounded-lg border px-3 text-[13px] font-medium transition-colors", aiEnabled ? "border-primary bg-accent text-primary" : "border-border text-muted-foreground hover:bg-secondary")}>
+          <span className={cn("relative h-4 w-7 rounded-full transition-colors", aiEnabled ? "bg-primary" : "bg-input")} aria-hidden>
+            <span className={cn("absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all", aiEnabled ? "left-3.5" : "left-0.5")} />
+          </span>
+          {aiEnabled ? "On: answers are written by Claude from the code map" : "Off: the chat shows only the matching code chain"}
+        </button>
+        <p className="mt-2 text-[12px] text-muted-foreground">Needs ANTHROPIC_API_KEY in backend/.env. Only names, signatures, file paths, line numbers, table names and doc excerpts are sent, never source code. Each question is logged with its token use.</p>
       </Card>
       <Card className="p-5">
         <h2 className="font-semibold">Codebase import sources</h2>
