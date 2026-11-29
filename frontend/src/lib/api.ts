@@ -323,7 +323,24 @@ export interface CodeSearchHit { type: string | null; member: string | null; vie
 
 export type SignupMode = "open" | "domain" | "invite";
 export type ImportSource = "folder" | "archive" | "github" | "bitbucket" | "git";
-export interface AuthConfig { signup_mode: SignupMode; allowed_domains: string[]; import_sources: ImportSource[] }
+export interface AuthConfig { signup_mode: SignupMode; allowed_domains: string[]; import_sources: ImportSource[]; public_analysis: boolean }
+
+export interface AnalysisResult {
+  name: string;
+  stats: IngestResult["stats"]; findings: IngestFinding[]; truncated: boolean;
+  projects: { slug: string; name: string; system: System; framework: string; stack: string[]; packages: string[] }[];
+  docs_preview: { title: string; section: string }[];
+  code: {
+    stats: CodeStats;
+    classes: { id: string; name: string; kind: string; layer: string; namespace: string; file: string; bases: string[]; dependencies: string[]; used_by: string[]; methods: number; properties: { name: string; type: string }[] }[];
+    methods_block: MethodsBlock;
+    views: { path: string; kind: string; layout: string | null; rendered_by: string[]; links: { kind: string; what: string; targets: string[]; line: number }[]; events: { control: string; event: string; handler: string }[] }[];
+  };
+}
+export interface AnalysisEnvelope {
+  analysis_id: string; expires_in: number; saved: false; can_save: boolean; target: string | null;
+  source: IngestResult["source"] | { kind: string; name?: string } | null; result: AnalysisResult;
+}
 export interface AppSettings extends AuthConfig { session_days: number; updated_at: string | null; updated_by: string | null }
 export interface AdminUser extends User { active: boolean; origin: Origin; created_at: string | null; last_login_at: string | null }
 export interface Invite {

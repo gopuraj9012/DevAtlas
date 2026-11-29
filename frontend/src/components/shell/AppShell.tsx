@@ -38,7 +38,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Team", items: [
     { to: "/team", label: "Team", icon: Users },
     { to: "/feedback", label: "Feedback", icon: MessageSquareWarning },
-    { to: "/ingest", label: "Import codebase", icon: FileUp, editorOnly: true },
+    { to: "/ingest", label: "Analyse codebase", icon: FileUp },
     { to: "/authoring", label: "Write a doc", icon: PencilLine, editorOnly: true },
     { to: "/admin", label: "Admin", icon: UserCog, ownerOnly: true },
   ] },

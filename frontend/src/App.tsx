@@ -23,6 +23,7 @@ import Snippets from "@/pages/Snippets";
 import Architecture from "@/pages/Architecture";
 import NotFound from "@/pages/NotFound";
 import Admin from "@/pages/Admin";
+import QuickAnalysis from "@/pages/QuickAnalysis";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -67,6 +68,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Landing />} />
+      <Route path="/quick-analysis" element={<QuickAnalysis />} />
       {PROTECTED.map(([path, el]) => (
         <Route key={path} path={path} element={<RequireAuth>{el}</RequireAuth>} />
       ))}

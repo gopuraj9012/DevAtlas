@@ -37,7 +37,12 @@ import servicegraph  # noqa: E402
 from datacontracts import CHANGE_POLICY, CONTRACT_KINDS, CONTRACTS, DIRECTIONS, owner_system  # noqa: E402
 from deployments import FLOWS, STAGES, enrich_flow  # noqa: E402
 from github_repo import GithubError, fetch_repo_files  # noqa: E402
-from code_index import build_code_index, to_markdown as code_to_markdown  # noqa: E402
+from analysis import (  # noqa: E402
+    PUBLIC_MAX_ZIP_BYTES, AnalysisError, check_public_rate, check_public_size, envelope as analysis_envelope, forget as forget_analysis,
+    recall as recall_analysis, remember as remember_analysis, run_analysis,
+)
+from report import build_pdf  # noqa: E402
+from code_index import UI_KIND_LABEL, _short, build_code_index, methods_block, to_markdown as code_to_markdown  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
 from impact import build_graph  # noqa: E402
 from ingest import analyze_upload  # noqa: E402
@@ -265,6 +270,7 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "allowed_domains": [],
     "session_days": 7,
     "import_sources": list(IMPORT_SOURCES),
+    "public_analysis": True,        # quick analysis of small apps without signing in (never saved)
     "updated_at": None,
     "updated_by": None,
 }
@@ -323,7 +329,7 @@ async def health():
 async def auth_config():
     """What the sign-in page and import screen need to know. Contains no secrets."""
     s = await get_settings()
-    return {"signup_mode": s["signup_mode"], "allowed_domains": s["allowed_domains"], "import_sources": s["import_sources"]}
+    return {"signup_mode": s["signup_mode"], "allowed_domains": s["allowed_domains"], "import_sources": s["import_sources"], "public_analysis": s["public_analysis"]}
 
 
 async def _valid_invite(code: str, email: str) -> dict:
@@ -399,6 +405,7 @@ class SettingsIn(BaseModel):
     allowed_domains: list[str] | None = Field(default=None, max_length=50)
     session_days: int | None = Field(default=None, ge=1, le=90)
     import_sources: list[Literal["folder", "archive", "github", "bitbucket", "git"]] | None = None
+    public_analysis: bool | None = None
 
 
 class InviteIn(BaseModel):
@@ -1261,37 +1268,6 @@ def code_map_article(codebase: str, name: str, code: dict, project: str, project
             "tags": ["imported", "code-map"], "source_md": "\n".join(lines), "blocks": code_map_blocks("\n".join(lines), code, project_slug)}
 
 
-def methods_block(code: dict, project_slug: str | None) -> dict:
-    """Structured data for the method cards in the code-map article."""
-    groups = []
-    for t in sorted(code["types"], key=lambda t: (t["layer"], t["name"])):
-        methods = [m for m in t["members"] if m["kind"] in ("method", "constructor")]
-        if not methods:
-            continue
-        items = []
-        for m in methods:
-            calls, seen = [], set()
-            for c in m.get("calls", []):
-                for x in c["targets"][:2]:
-                    if x not in seen:
-                        seen.add(x)
-                        calls.append({"id": x, "label": _short(x), "confidence": c["confidence"], "line": c["line"]})
-            http = m.get("http") or {}
-            items.append({
-                "id": m["id"], "name": m["name"] if m["kind"] == "method" else "constructor", "kind": m["kind"], "signature": m["signature"],
-                "line": m["line"], "is_action": bool(m.get("is_action")), "verbs": http.get("verbs", []), "route": (http.get("routes") or [None])[0],
-                "returns": [{"kind": r["kind"], "label": (r.get("view") or r.get("target_label") or "").rsplit("/", 1)[-1], "view": r.get("view"),
-                             "targets": r.get("targets", [])} for r in m.get("results", [])],
-                "called_by": [{"id": c["id"], "label": c["label"], "confidence": c["confidence"], "line": c["line"], "kind": c.get("kind")}
-                              for c in m.get("called_by", [])][:40],
-                "calls": calls[:40],
-                "front_end": [{"kind": c.get("ui_kind"), "label": UI_KIND_LABEL.get(c.get("ui_kind", ""), c.get("ui_kind", "UI")), "view": c.get("view"), "line": c["line"]}
-                              for c in m.get("ui_callers", [])][:40],
-            })
-        groups.append({"type_id": t["id"], "type": t["name"], "layer": t["layer"], "file": t["file"], "methods": items})
-    return {"type": "methods", "project": project_slug, "groups": groups}
-
-
 def code_map_blocks(source_md: str, code: dict, project_slug: str | None) -> list[dict]:
     """Article blocks: the markdown, with the Methods section replaced by interactive method cards."""
     blocks = md_to_blocks(source_md)
@@ -1302,11 +1278,6 @@ def code_map_blocks(source_md: str, code: dict, project_slug: str | None) -> lis
     return blocks[:start + 1] + [methods_block(code, project_slug)] + blocks[end:]
 
 
-UI_KIND_LABEL = {
-    "actionlink": "ActionLink", "url_action": "Url.Action", "form": "form", "child_action": "child action", "ajax_actionlink": "Ajax.ActionLink",
-    "tag_helper": "asp-action link", "page_link": "page link", "href": "link", "ajax": "AJAX", "fetch": "fetch", "page_method": "PageMethods",
-    "event": "control event", "lifecycle": "page lifecycle", "page_handler": "page request", "postback": "postback",
-}
 MAX_ARTICLE_ROWS = 600
 
 
@@ -1317,11 +1288,6 @@ def _cell(items: list[str], limit: int = 8) -> str:
         return "-"
     more = f" +{len(items) - limit} more" if len(items) > limit else ""
     return ", ".join(items[:limit]) + more
-
-
-def _short(mid: str) -> str:
-    head = mid.split("(")[0].split(".")
-    return ".".join(head[-2:]) if len(head) >= 2 else mid
 
 
 def _code_detail_sections(code: dict) -> list[str]:
@@ -1564,6 +1530,166 @@ async def ingest_archive(file: UploadFile = File(...), project: str | None = For
     except SourceError as e:
         raise HTTPException(e.status, e.detail)
     return await _ingest_from_source(files, source, user, project)
+
+
+# ---------------------------------------------------------------- analyse without saving
+
+async def _read_archive_upload(file: UploadFile, max_bytes: int) -> tuple[list[dict], dict]:
+    name = (file.filename or "upload.zip").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    if not name.lower().endswith(".zip"):
+        raise HTTPException(400, "Upload a .zip archive of the codebase.")
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(413, f"Zip files are limited to {max_bytes // (1024 * 1024)} MB here.")
+    try:
+        return await asyncio.to_thread(read_zip, data, name)
+    except SourceError as e:
+        raise HTTPException(e.status, e.detail)
+
+
+async def _analyse(files: list[dict], source: dict, owner: str | None, target: str | None = None, keep_files: bool = False) -> dict:
+    target_name = None
+    if target:
+        t = await get_db().projects.find_one({"slug": target}, {"name": 1})
+        if not t:
+            raise HTTPException(404, "The project you are analysing for no longer exists.")
+        target_name = t["name"]
+    try:
+        result = await asyncio.to_thread(run_analysis, files, target_name)
+    except AnalysisError as e:
+        raise HTTPException(e.status, e.detail)
+    return remember_analysis(result, owner, files if keep_files else None, source, target)
+
+
+def _analysis_out(entry: dict, user: dict | None) -> dict:
+    return analysis_envelope(entry, bool(user and user["role"] in EDITOR_ROLES))
+
+
+@api_router.post("/analyze")
+async def analyze_folder(body: IngestIn, user: dict = Depends(current_user)):
+    await require_source("folder")
+    entry = await _analyse([f.model_dump() for f in body.files], {"kind": "folder", "name": "folder upload"}, user["id"], body.project, keep_files=True)
+    return _analysis_out(entry, user)
+
+
+@api_router.post("/analyze/archive")
+async def analyze_archive(file: UploadFile = File(...), project: str | None = Form(default=None, max_length=120), user: dict = Depends(current_user)):
+    await require_source("archive")
+    files, source = await _read_archive_upload(file, MAX_ARCHIVE_BYTES)
+    return _analysis_out(await _analyse(files, source, user["id"], project, keep_files=True), user)
+
+
+@api_router.post("/analyze/github")
+async def analyze_github(body: GithubIngestIn, user: dict = Depends(current_user)):
+    await require_source("github")
+    try:
+        files, source = await fetch_repo_files(body.repo, body.ref, body.path)
+    except GithubError as e:
+        raise HTTPException(e.status, e.detail)
+    source.setdefault("kind", "github")
+    return _analysis_out(await _analyse(files, source, user["id"], body.project, keep_files=True), user)
+
+
+@api_router.post("/analyze/bitbucket")
+async def analyze_bitbucket(body: GithubIngestIn, user: dict = Depends(current_user)):
+    await require_source("bitbucket")
+    try:
+        files, source = await fetch_bitbucket_files(body.repo, body.ref, body.path)
+    except SourceError as e:
+        raise HTTPException(e.status, e.detail)
+    return _analysis_out(await _analyse(files, source, user["id"], body.project, keep_files=True), user)
+
+
+@api_router.post("/analyze/git")
+async def analyze_git(body: GitIngestIn, user: dict = Depends(current_user)):
+    await require_source("git")
+    try:
+        files, source = await fetch_git_files(body.url, body.ref, body.path)
+    except SourceError as e:
+        raise HTTPException(e.status, e.detail)
+    return _analysis_out(await _analyse(files, source, user["id"], body.project, keep_files=True), user)
+
+
+def _recall(aid: str, owner: str | None) -> dict:
+    try:
+        return recall_analysis(aid, owner)
+    except AnalysisError as e:
+        raise HTTPException(e.status, e.detail)
+
+
+def _pdf_response(entry: dict) -> Response:
+    pdf = build_pdf(entry["result"], entry.get("source"))
+    name = slugify(entry["result"]["name"]) or "codebase"
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}-analysis.pdf"'})
+
+
+@api_router.get("/analysis/{aid}")
+async def get_analysis(aid: str, user: dict = Depends(current_user)):
+    return _analysis_out(_recall(aid, user["id"]), user)
+
+
+@api_router.get("/analysis/{aid}/report.pdf")
+async def analysis_report(aid: str, user: dict = Depends(current_user)):
+    return await asyncio.to_thread(_pdf_response, _recall(aid, user["id"]))
+
+
+@api_router.delete("/analysis/{aid}")
+async def discard_analysis(aid: str, user: dict = Depends(current_user)):
+    _recall(aid, user["id"])
+    forget_analysis(aid)
+    return {"discarded": True}
+
+
+@api_router.post("/analysis/{aid}/save")
+async def save_analysis(aid: str, user: dict = Depends(require_maintainer)):
+    """The explicit, confirmed step that writes an analysis to the knowledge base."""
+    entry = _recall(aid, user["id"])
+    if not entry.get("files"):
+        raise HTTPException(400, "This analysis cannot be saved. Run it again while signed in.")
+    result = await _ingest_from_source(entry["files"], entry.get("source") or {"kind": "folder"}, user, entry.get("target"))
+    forget_analysis(aid)
+    return {**result, "saved": True}
+
+
+# Public quick analysis: small applications, no sign-in, never saved
+def _client_id(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+async def _public_guard(request: Request) -> None:
+    if not (await get_settings())["public_analysis"]:
+        raise HTTPException(403, "Quick analysis without signing in has been turned off. Sign in to analyse code.")
+    try:
+        check_public_rate(_client_id(request))
+    except AnalysisError as e:
+        raise HTTPException(e.status, e.detail)
+
+
+@public_router.post("/public/analyze")
+async def public_analyze(body: IngestIn, request: Request):
+    await _public_guard(request)
+    files = [f.model_dump() for f in body.files]
+    try:
+        check_public_size(files)
+    except AnalysisError as e:
+        raise HTTPException(e.status, e.detail)
+    return analysis_envelope(await _analyse(files, {"kind": "folder", "name": "folder upload"}, None), False)
+
+
+@public_router.post("/public/analyze/archive")
+async def public_analyze_archive(request: Request, file: UploadFile = File(...)):
+    await _public_guard(request)
+    files, source = await _read_archive_upload(file, PUBLIC_MAX_ZIP_BYTES)
+    try:
+        check_public_size(files)
+    except AnalysisError as e:
+        raise HTTPException(e.status, e.detail)
+    return analysis_envelope(await _analyse(files, source, None), False)
+
+
+@public_router.get("/public/analysis/{aid}/report.pdf")
+async def public_report(aid: str):
+    return await asyncio.to_thread(_pdf_response, _recall(aid, None))
 
 
 # ---------------------------------------------------------------- search

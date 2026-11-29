@@ -73,6 +73,11 @@ To remove the demo users:
 docker exec devatlas-mongo mongosh devatlas --quiet --eval "db.users.deleteMany({origin:'SEED'})"
 ```
 
+## Analysing a codebase
+
+- **Small apps, no sign-in:** open http://localhost:5173/quick-analysis (also linked from the sign-in page). Pick a folder or zip (up to 400 source files / 4 MB, or a 5 MB zip), review what was found, press Analyse, and download the PDF report. Nothing is saved. Owners can switch this off in Admin → Settings.
+- **Any size, signed in:** **Analyse codebase** in the sidebar. The analysis runs in memory first; download the PDF, discard it, or (maintainers and owners) press **Save to knowledge base** and confirm to store the projects, docs and code map.
+
 ## Importing a codebase
 
 Maintainers can open **Import codebase** and pick a folder, upload a `.zip`, or read from GitHub, Bitbucket Cloud or any https Git URL (GitLab, Azure DevOps, Bitbucket Server). Public repositories need nothing; for private ones set the matching token in `backend/.env` (see `.env.example`) and restart the API. The Git options need `git` installed on the machine running the API.

@@ -1142,3 +1142,48 @@ def to_markdown(name: str, index: dict) -> str:
             for e in v.get("events", []):
                 out.append(f"- Event {e['control']} {e['event']} → {e['handler']}")
     return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------- shared presentation helpers
+
+UI_KIND_LABEL = {
+    "actionlink": "ActionLink", "url_action": "Url.Action", "form": "form", "child_action": "child action", "ajax_actionlink": "Ajax.ActionLink",
+    "tag_helper": "asp-action link", "page_link": "page link", "href": "link", "ajax": "AJAX", "fetch": "fetch", "page_method": "PageMethods",
+    "event": "control event", "lifecycle": "page lifecycle", "page_handler": "page request", "postback": "postback",
+}
+
+
+def _short(mid: str) -> str:
+    head = mid.split("(")[0].split(".")
+    return ".".join(head[-2:]) if len(head) >= 2 else mid
+
+
+def methods_block(code: dict, project_slug: str | None) -> dict:
+    """Structured data for the method cards in the code-map article."""
+    groups = []
+    for t in sorted(code["types"], key=lambda t: (t["layer"], t["name"])):
+        methods = [m for m in t["members"] if m["kind"] in ("method", "constructor")]
+        if not methods:
+            continue
+        items = []
+        for m in methods:
+            calls, seen = [], set()
+            for c in m.get("calls", []):
+                for x in c["targets"][:2]:
+                    if x not in seen:
+                        seen.add(x)
+                        calls.append({"id": x, "label": _short(x), "confidence": c["confidence"], "line": c["line"]})
+            http = m.get("http") or {}
+            items.append({
+                "id": m["id"], "name": m["name"] if m["kind"] == "method" else "constructor", "kind": m["kind"], "signature": m["signature"],
+                "line": m["line"], "is_action": bool(m.get("is_action")), "verbs": http.get("verbs", []), "route": (http.get("routes") or [None])[0],
+                "returns": [{"kind": r["kind"], "label": (r.get("view") or r.get("target_label") or "").rsplit("/", 1)[-1], "view": r.get("view"),
+                             "targets": r.get("targets", [])} for r in m.get("results", [])],
+                "called_by": [{"id": c["id"], "label": c["label"], "confidence": c["confidence"], "line": c["line"], "kind": c.get("kind")}
+                              for c in m.get("called_by", [])][:40],
+                "calls": calls[:40],
+                "front_end": [{"kind": c.get("ui_kind"), "label": UI_KIND_LABEL.get(c.get("ui_kind", ""), c.get("ui_kind", "UI")), "view": c.get("view"), "line": c["line"]}
+                              for c in m.get("ui_callers", [])][:40],
+            })
+        groups.append({"type_id": t["id"], "type": t["name"], "layer": t["layer"], "file": t["file"], "methods": items})
+    return {"type": "methods", "project": project_slug, "groups": groups}

@@ -219,19 +219,21 @@ function SettingsTab() {
   const [domains, setDomains] = useState("");
   const [days, setDays] = useState(7);
   const [sources, setSources] = useState<ImportSource[]>([]);
+  const [publicAnalysis, setPublicAnalysis] = useState(true);
   useEffect(() => {
     if (!q.data) return;
     setMode(q.data.signup_mode); setDomains(q.data.allowed_domains.join(", ")); setDays(q.data.session_days); setSources(q.data.import_sources);
+    setPublicAnalysis(q.data.public_analysis);
   }, [q.data]);
   const save = useMutation({
     mutationFn: () => api<AppSettings>("/admin/settings", {
       method: "PUT",
-      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources },
+      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis },
     }),
     onSuccess: () => { refresh(); toast.success("Settings saved"); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save settings"),
   });
-  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(","));
+  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis);
 
   if (q.isLoading) return <ListSkeleton rows={4} />;
   if (q.isError) return <ErrorBanner error={q.error} onRetry={() => q.refetch()} />;
@@ -262,6 +264,17 @@ function SettingsTab() {
           <div className="flex-1"><Label htmlFor="set-days">Stay signed in for</Label><Select id="set-days" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>{d} day{d > 1 ? "s" : ""}</option>)}</Select></div>
         </div>
         <p className="mt-2 text-[12px] text-muted-foreground">Applies to new sign-ins. Changing someone's role or deactivating them signs them out straight away.</p>
+      </Card>
+      <Card className="p-5">
+        <h2 className="font-semibold">Quick analysis without sign-in</h2>
+        <button type="button" role="switch" aria-checked={publicAnalysis} onClick={() => setPublicAnalysis(!publicAnalysis)}
+          className={cn("mt-3 inline-flex h-9 items-center gap-2.5 rounded-lg border px-3 text-[13px] font-medium transition-colors", publicAnalysis ? "border-primary bg-accent text-primary" : "border-border text-muted-foreground hover:bg-secondary")}>
+          <span className={cn("relative h-4 w-7 rounded-full transition-colors", publicAnalysis ? "bg-primary" : "bg-input")} aria-hidden>
+            <span className={cn("absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all", publicAnalysis ? "left-3.5" : "left-0.5")} />
+          </span>
+          {publicAnalysis ? "On: anyone can analyse a small app at /quick-analysis" : "Off: analysis needs sign-in"}
+        </button>
+        <p className="mt-2 text-[12px] text-muted-foreground">Small applications only (400 files / 4 MB, 10 runs an hour per address). Results are never saved; they produce a PDF report.</p>
       </Card>
       <Card className="p-5">
         <h2 className="font-semibold">Codebase import sources</h2>

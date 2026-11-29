@@ -244,3 +244,12 @@ Every import also builds a code map (`backend/code_index.py`, tree-sitter C# par
 - Each import also writes the KB article `<codebase>-code-map` (layers + controller/action/view table).
 - Storage: `code_types`, `code_views`, `code_meta` keyed by `codebase`, replaced on every re-import. Only names, signatures, line numbers and relationships are stored: no method bodies.
 - Ingest now also reads `.master .asmx .ashx .razor .vbhtml` and your own `.js` (vendor libraries such as jquery*, bootstrap*, *.min.js, lib/ are skipped).
+
+## Analyse without saving (and PDF report)
+Analysis runs in memory and writes nothing to MongoDB until someone confirms a save.
+- Signed in (any role): `POST /api/analyze` `{files, project?}`, `POST /api/analyze/archive` (multipart `file`, `project?`), `POST /api/analyze/github|bitbucket` `{repo, ref?, path?, project?}`, `POST /api/analyze/git` `{url, ref?, path?, project?}` → `AnalysisEnvelope = {analysis_id, expires_in, saved: false, can_save, source, target, result}`.
+  `result = {name, stats, findings[], truncated, projects[], docs_preview[], code: {stats, classes[], methods_block, views[]}}`. `can_save` is true for maintainers and owners.
+- `GET /api/analysis/{id}` (only the person who ran it) · `GET /api/analysis/{id}/report.pdf` (attachment) · `DELETE /api/analysis/{id}` discards.
+- `POST /api/analysis/{id}/save` (maintainer/owner) is the confirmed step: same persistence and audit as `/api/ingest*`, then the analysis is dropped. 404 when expired or not yours.
+- Public, no sign-in (small apps): `POST /api/public/analyze` `{files}` and `POST /api/public/analyze/archive` (multipart) → envelope with `can_save: false`; `GET /api/public/analysis/{id}/report.pdf`. Limits: 400 source files / ~4 MB text, 5 MB zip, 10 runs per hour per client address → 413 / 429. Owners switch it off with setting `public_analysis` (403 when off); `/api/auth/config` exposes it. Public analyses can never be saved.
+- Analyses live 30 minutes in the API process (max 3 per person, 30 total) and are lost on restart.

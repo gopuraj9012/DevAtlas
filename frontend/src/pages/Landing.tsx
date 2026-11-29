@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowRight, BookOpen, Rocket, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowRight, BookOpen, Rocket, ScanSearch, ShieldCheck } from "lucide-react";
 import { api, type AuthConfig } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -233,6 +233,11 @@ export default function Landing() {
               {mode === "signin" ? "Sign in to continue" : "Create account and continue"}
               {!busy && <ArrowRight className="transition-transform duration-200 group-hover:translate-x-0.5" />}
             </Button>
+            {config.data?.public_analysis && (
+              <Link to="/quick-analysis" className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/30 px-3 py-2 text-[13px] font-medium text-primary transition-colors hover:bg-accent">
+                <ScanSearch className="h-4 w-4" aria-hidden /> Analyse a small app without signing in <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              </Link>
+            )}
             <p className="mt-2 text-center text-[12px] text-muted-foreground">
               {mode === "signin"
                 ? "Email and password sign-in"
