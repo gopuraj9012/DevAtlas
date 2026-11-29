@@ -51,7 +51,7 @@ function CodeLines({ lines, delay, caret }: { lines: string[]; delay: number; ca
 
 function HeroCard() {
   return (
-    <div className="hidden animate-fade-up sm:block" style={{ animationDelay: "250ms" }}>
+    <div className="hidden animate-fade-up sm:block lg:[@media(max-height:640px)]:hidden" style={{ animationDelay: "250ms" }}>
       <div className="animate-float">
         <div className="relative overflow-hidden rounded-[14px] border border-border bg-card shadow-lift">
           <div className="flex h-9 items-center gap-2 border-b border-border px-4">
@@ -128,7 +128,7 @@ export default function Landing() {
   }
 
   return (
-    <div className="relative isolate flex min-h-screen flex-col overflow-hidden lg:h-[100dvh] lg:min-h-0">
+    <div className="relative isolate flex min-h-[100dvh] flex-col overflow-x-hidden">
       {/* Ambient background: drifting violet glow over a slowly panning grid */}
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
         <div
@@ -158,19 +158,19 @@ export default function Landing() {
         </span>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[1180px] flex-1 items-center gap-10 px-6 py-8 lg:min-h-0 lg:grid-cols-[1.05fr_1fr] lg:gap-14 lg:py-4">
+      <main className="mx-auto grid w-full max-w-[1180px] flex-1 items-center gap-10 px-6 py-8 lg:grid-cols-[1.05fr_1fr] lg:gap-14 lg:py-6 lg:[@media(max-height:760px)]:py-4">
         <div>
           <div className="animate-fade-up text-[12px] font-semibold uppercase tracking-widest text-primary" style={stagger(0)}>
             DevAtlas · Internal knowledge base
           </div>
-          <h1 className="mt-3 animate-fade-up text-[38px] font-bold leading-[1.04] tracking-[-0.03em] sm:text-[46px] xl:text-[58px]" style={stagger(1)}>
+          <h1 className="mt-3 animate-fade-up text-[38px] font-bold leading-[1.04] tracking-[-0.03em] sm:text-[46px] xl:text-[58px] lg:[@media(max-height:760px)]:text-[42px]" style={stagger(1)}>
             Learn our .NET codebases <br className="hidden sm:block" />
             <span className="bg-gradient-to-r from-primary to-primary-deep bg-clip-text text-transparent">in days, not months.</span>
           </h1>
-          <p className="mt-4 max-w-xl animate-fade-up text-[15px] text-muted-foreground xl:text-[17px]" style={stagger(2)}>
+          <p className="mt-4 max-w-xl animate-fade-up text-[15px] text-muted-foreground xl:text-[17px] lg:[@media(max-height:760px)]:mt-3 lg:[@media(max-height:760px)]:text-[14.5px]" style={stagger(2)}>
             Architecture, standards, data contracts and setup guides for our legacy .NET Framework 4.8 platform and the modern .NET 8 platform, in one place, so you never have to ask who knows.
           </p>
-          <ul className="mt-6 hidden space-y-3 sm:block">
+          <ul className="mt-6 hidden space-y-3 sm:block lg:[@media(max-height:760px)]:mt-4 lg:[@media(max-height:760px)]:space-y-2">
             {FEATURES.map((f, i) => (
               <li key={f.label} className="group flex animate-fade-up items-center gap-3" style={stagger(i, 300)}>
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-accent text-primary transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:rotate-[-4deg]">
@@ -178,7 +178,7 @@ export default function Landing() {
                 </span>
                 <span>
                   <span className="block text-sm font-medium">{f.label}</span>
-                  <span className="block text-[12.5px] text-muted-foreground">{f.hint}</span>
+                  <span className="block text-[12.5px] text-muted-foreground lg:[@media(max-height:760px)]:hidden">{f.hint}</span>
                 </span>
               </li>
             ))}
