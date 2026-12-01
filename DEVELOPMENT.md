@@ -50,6 +50,8 @@ Hard rules that will break the deploy if ignored:
 │   ├── coverage.py          # migration coverage % (165)
 │   ├── checklists.py        # per-project guided checklists (241)
 │   └── tests/               # conftest.py harness + test_api.py (55 tests)
+├── tools/
+│   └── DevAtlas.Analyzer/   # Roslyn + MSBuild code model (net8.0 + net10.0); backend/roslyn.py runs it
 ├── frontend/
 │   └── src/
 │       ├── App.tsx          # 22 routes, RequireAuth guard
@@ -316,6 +318,8 @@ GIT_HTTP_USERNAME=... / GIT_HTTP_TOKEN=...  # optional: private repos on any htt
 GIT_ALLOWED_HOSTS=... # optional: restrict /ingest/git to these hosts
 ANTHROPIC_API_KEY=... # optional: written answers in "Ask the codebase" (provider: anthropic)
 GEMINI_API_KEY=...    # optional: same, provider: gemini (Ollama needs no key)
+LOCAL_IMPORT_ROOTS=... # optional: folders a local .sln may be imported from (";"-separated); empty = off
+ROSLYN_DISABLED=1     # optional: never run tools/DevAtlas.Analyzer (tests set this)
 
 # frontend/.env
 VITE_BACKEND_URL=    # managed by the platform, leave it alone

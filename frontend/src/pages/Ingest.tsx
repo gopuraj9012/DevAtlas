@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Cloud, Download, FileArchive, FolderGit2, FolderUp, GitBranch, Save, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowRight, Cloud, Cpu, Download, FileArchive, FolderGit2, FolderUp, GitBranch, HardDrive, Save, Trash2, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { api, download, type AnalysisEnvelope, type AuthConfig, type ImportSource, type IngestResult as Result, type ProjectDetail } from "@/lib/api";
+import { api, download, type AnalysisEnvelope, type AuthConfig, type ImportSource, type IngestResult as Result, type LocalConfig, type ProjectDetail } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { Input, Label } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/button";
@@ -15,8 +17,9 @@ import { IngestResult } from "@/components/kb/IngestResult";
 import { AnalysisReport } from "@/components/kb/AnalysisReport";
 import { FolderZipPicker, WhatGetsRead, type CodeFile } from "@/components/kb/CodePicker";
 
-type Source = "folder" | "zip" | RepoProvider;
+type Source = "folder" | "zip" | RepoProvider | "local";
 const SOURCES: [Source, string, LucideIcon][] = [
+  ["local", "Local solution", HardDrive],
   ["folder", "Upload a folder", FolderUp],
   ["zip", "Zip file", FileArchive],
   ["github", "GitHub", FolderGit2],
@@ -25,6 +28,38 @@ const SOURCES: [Source, string, LucideIcon][] = [
 ];
 const MAX_ZIP = 25 * 1024 * 1024;
 
+/** A solution on the machine running DevAtlas, read by the Roslyn compiler with MSBuild (maintainers, allow-listed folders only). */
+function LocalSolution({ config, busy, onAnalyse }: { config: LocalConfig; busy: boolean; onAnalyse: (b: { path: string; restore: boolean }) => void }) {
+  const [path, setPath] = useState("");
+  const [restore, setRestore] = useState(false);
+  return (
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (path.trim()) onAnalyse({ path: path.trim(), restore }); }}>
+      <div className="flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary" aria-hidden><Cpu className="h-5 w-5" /></span>
+        <div>
+          <h2 className="font-semibold">Read a solution with the compiler</h2>
+          <p className="mt-0.5 text-[13.5px] text-muted-foreground">
+            DevAtlas opens the .sln on this machine the way Visual Studio does (Roslyn + MSBuild): exact overloads, interface calls through your DI registrations, project references and packages.
+            The source never leaves the machine.
+          </p>
+        </div>
+      </div>
+      {!config.roslyn && <div className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-[12.5px]">The analyzer isn't built yet. On the API machine run <code className="font-mono">dotnet build -c Release tools/DevAtlas.Analyzer</code> and restart the API.</div>}
+      <div>
+        <Label htmlFor="local-path">Solution, project or folder path</Label>
+        <Input id="local-path" value={path} onChange={(e) => setPath(e.target.value)} className="font-mono" placeholder={`${config.roots[0] ?? "C:\\source\\repos"}\\MyApp\\MyApp.sln`} spellCheck={false} />
+        <p className="mt-1 text-[11.5px] text-muted-foreground">Allowed folders: {config.roots.map((r) => <code key={r} className="mr-2 font-mono">{r}</code>)}</p>
+      </div>
+      <label className="flex items-start gap-2 text-[13px]">
+        <input type="checkbox" checked={restore} onChange={(e) => setRestore(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" />
+        <span>Restore NuGet packages first <span className="text-muted-foreground">(runs dotnet restore; needed if the solution hasn't been built on this machine, so calls into packages resolve)</span></span>
+      </label>
+      <Button type="submit" loading={busy} disabled={!path.trim() || !config.roslyn}><Cpu /> Analyse with Roslyn (nothing is saved)</Button>
+      {busy && <p className="text-[12px] text-muted-foreground">Loading projects with MSBuild. Large solutions can take a few minutes.</p>}
+    </form>
+  );
+}
+
 export default function Ingest() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
@@ -32,7 +67,10 @@ export default function Ingest() {
   const isNew = params.get("new") === "1";
   const config = useQuery({ queryKey: ["auth-config"], queryFn: () => api<AuthConfig>("/auth/config"), staleTime: 60_000 });
   const project = useQuery({ queryKey: ["project", target], queryFn: () => api<ProjectDetail>(`/projects/${target}`), enabled: Boolean(target) });
-  const allowed = SOURCES.filter(([k]) => !config.data || config.data.import_sources.includes((k === "zip" ? "archive" : k) as ImportSource));
+  const { user } = useAuth();
+  const canLocal = user?.role === "maintainer" || user?.role === "owner";
+  const local = useQuery({ queryKey: ["local-config"], queryFn: () => api<LocalConfig>("/local/config"), enabled: canLocal, retry: false, staleTime: 60_000 });
+  const allowed = SOURCES.filter(([k]) => k === "local" ? !!local.data?.enabled : !config.data || config.data.import_sources.includes((k === "zip" ? "archive" : k) as ImportSource));
   const [picked, setSource] = useState<Source>("folder");
   const source: Source = allowed.some(([k]) => k === picked) ? picked : (allowed[0]?.[0] ?? picked);
   const [analysis, setAnalysis] = useState<AnalysisEnvelope | null>(null);
@@ -46,7 +84,8 @@ export default function Ingest() {
     setTimeout(() => document.getElementById("scan-result")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
   const run = useMutation({
-    mutationFn: async (input: { files?: CodeFile[]; zip?: File; provider?: RepoProvider; repo?: { repo: string; ref?: string; path?: string } }) => {
+    mutationFn: async (input: { files?: CodeFile[]; zip?: File; provider?: RepoProvider; repo?: { repo: string; ref?: string; path?: string }; local?: { path: string; restore: boolean } }) => {
+      if (input.local) return api<AnalysisEnvelope>("/analyze/local", { body: { ...input.local, project: target } });
       if (input.files) return api<AnalysisEnvelope>("/analyze", { body: { files: input.files, project: target } });
       if (input.zip) {
         const fd = new FormData();
@@ -121,6 +160,7 @@ export default function Ingest() {
             <FolderZipPicker key={source} mode={source} busy={run.isPending} maxZipBytes={MAX_ZIP} onAnalyse={(i) => run.mutate(i)}
               analyseLabel="Analyse (nothing is saved)" />
           )}
+          {source === "local" && local.data && <LocalSolution config={local.data} busy={run.isPending} onAnalyse={(b) => run.mutate({ local: b })} />}
           {(source === "github" || source === "bitbucket" || source === "git") && (
             <RepoIngest key={source} provider={source} busy={run.isPending} onSubmit={(body) => run.mutate({ provider: source, repo: body })} />
           )}

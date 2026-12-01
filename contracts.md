@@ -262,3 +262,11 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - Providers: setting `ai_provider` (anthropic | gemini | ollama), `ai_model` (blank = default), `ollama_url`, `allow_user_keys`. `/api/auth/config` adds `ai_provider`, `ai_user_keys`, `ai_providers[{id, label, model, user_key}]`.
 - Own key: headers `X-AI-Provider` (anthropic | gemini), `X-AI-Key`, optional `X-AI-Model`. Used for that request only, never stored or logged. 403 when owners turned own keys off, 400 for an unsupported provider, a malformed key, or a key the provider rejects. The response adds `provider` and `own_key`.
 - Code map members carry `data_access: [{kind: write|read|proc, target, via: sql|string|ef, line}]`.
+
+## Roslyn code model and local solution import
+
+- Every import and analysis uses the Roslyn analyzer when it is built (`tools/DevAtlas.Analyzer`), else the built-in parser. `stats.engine` is `roslyn` or `tree-sitter`; `stats.engine_note` says why it fell back. Uploaded, zipped and cloned code is analysed source-only (no MSBuild).
+- `GET /api/local/config` (maintainer/owner) → `{enabled, roots[], roslyn}`.
+- `POST /api/analyze/local` and `POST /api/ingest/local` (maintainer/owner) `{path, restore?: false, project?}`. `path` is a `.sln`, `.slnx`, `.csproj` or folder on the API machine inside `LOCAL_IMPORT_ROOTS`. 403 when local import is off or the path is outside the roots; 404 when it doesn't exist; 503 when the analyzer isn't built; 502 when the analysis fails. Same envelopes as the other analyse/ingest calls; saving an analysis reuses its compiler model.
+- `GET /api/projects/{slug}/code` adds `engine` and `model: {engine, tool, warnings[], projects[], di[], entry_points[]}` (see `tools/DevAtlas.Analyzer/README.md`).
+- Roslyn-mapped types add `project`, `symbol`, `all_bases`, `registered_as[{service, lifetime, container, file, line}]` and `registrations[{implementation, lifetime, container, factory, file, line}]`; members add `symbol`, `implements`, `overrides`, `file`; calls into framework or package code add `api` (`Type.Method`) and `api_type`.

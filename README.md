@@ -78,6 +78,20 @@ docker exec devatlas-mongo mongosh devatlas --quiet --eval "db.users.deleteMany(
 - **Small apps, no sign-in:** open http://localhost:5173/quick-analysis (also linked from the sign-in page). Pick a folder or zip (up to 400 source files / 4 MB, or a 5 MB zip), review what was found, press Analyse, and download the PDF report. Nothing is saved. Owners can switch this off in Admin → Settings.
 - **Any size, signed in:** **Analyse codebase** in the sidebar. The analysis runs in memory first; download the PDF, discard it, or (maintainers and owners) press **Save to knowledge base** and confirm to store the projects, docs and code map.
 
+### Compiler-accurate code map (Roslyn)
+
+DevAtlas reads C# with the Roslyn compiler when the analyzer in `tools/DevAtlas.Analyzer` is built (needs the .NET 8+ SDK):
+
+```powershell
+dotnet build -c Release tools/DevAtlas.Analyzer
+```
+
+- **Local solution** (maintainers and owners): on **Analyse codebase**, pick **Local solution** and give the path of a `.sln`, `.slnx`, `.csproj` or folder on the machine running DevAtlas. It opens the solution with MSBuild like Visual Studio does: exact overloads, interface calls followed to the implementation your DI container registers, project references and packages, and a list of DI registrations and entry points. Tick "Restore NuGet packages first" if the solution hasn't been built on that machine. Only folders listed in `LOCAL_IMPORT_ROOTS` in `backend/.env` can be read (empty = off).
+- **Uploads, zips and repositories** are read with Roslyn too, but source-only: MSBuild never runs on code someone sent, because project files can run build logic.
+- Without the analyzer (or .NET), DevAtlas uses its built-in parser, as before. The Code map tab says which one read the code.
+
+Source code never leaves the machine. See `tools/DevAtlas.Analyzer/README.md` for running it by hand and what the model contains.
+
 ## Ask the codebase
 
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.

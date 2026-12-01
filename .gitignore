@@ -17,3 +17,6 @@ dist/
 .vscode/
 .idea/
 *.tsbuildinfo
+# .NET build output (tools/DevAtlas.Analyzer)
+bin/
+obj/

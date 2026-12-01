@@ -16,6 +16,9 @@ load_dotenv(BACKEND / ".env")
 os.environ["DB_NAME"] = f"{os.environ['DB_NAME']}_test"
 for _var in ("DEMO_EMAIL", "DEMO_PASSWORD", "DEMO_ENGINEER_EMAIL", "DEMO_ENGINEER_PASSWORD"):
     os.environ.pop(_var, None)
+# Imports in tests use the built-in parser; tests/test_roslyn.py switches the Roslyn analyzer on where it needs it.
+os.environ["ROSLYN_DISABLED"] = "1"
+os.environ.pop("LOCAL_IMPORT_ROOTS", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 from pymongo import MongoClient  # noqa: E402

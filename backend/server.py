@@ -44,7 +44,9 @@ from analysis import (  # noqa: E402
 )
 from report import build_pdf  # noqa: E402
 from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
-from code_index import UI_KIND_LABEL, _short, build_code_index, methods_block, to_markdown as code_to_markdown  # noqa: E402
+from code_index import UI_KIND_LABEL, _short, methods_block, to_markdown as code_to_markdown  # noqa: E402
+import roslyn  # noqa: E402
+from repo_sources import read_tree  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
 from impact import build_graph  # noqa: E402
 from ingest import analyze_upload  # noqa: E402
@@ -1181,7 +1183,7 @@ class GithubIngestIn(BaseModel):
     project: str | None = Field(default=None, max_length=120)
 
 
-async def ingest_repository(files: list[dict], user: dict, target_slug: str | None = None) -> dict:
+async def ingest_repository(files: list[dict], user: dict, target_slug: str | None = None, model: dict | None = None) -> dict:
     """Analyse and persist. With `target_slug` (a project created first, then given its code):
     a single detected .csproj fills that project in; with several, they are added alongside it
     and the repository scan doc is attached to the target."""
@@ -1214,7 +1216,7 @@ async def ingest_repository(files: list[dict], user: dict, target_slug: str | No
                 a["project"] = renamed.get(a["project"], a["project"])
     stamp = now()
     # Deep code map (types, members, call graph, views, AJAX). One codebase per import.
-    code = await asyncio.to_thread(build_code_index, files)
+    code = await asyncio.to_thread(lambda: roslyn.code_index_for(files, model=model))
     solution = result["stats"]["solutions"][0].rsplit(".", 1)[0] if result["stats"]["solutions"] else None
     codebase = target["slug"] if target else slugify(solution or result["projects"][0]["name"])
     code_name = target["name"] if target else (solution or result["projects"][0]["name"])
@@ -1257,7 +1259,9 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
         await db.code_types.insert_many([{**t, "codebase": codebase} for t in code["types"]])
     if code["views"]:
         await db.code_views.insert_many([{**v, "codebase": codebase} for v in code["views"]])
-    await db.code_meta.update_one({"codebase": codebase}, {"$set": {"codebase": codebase, "name": name, "stats": code["stats"], "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
+    model = code.get("model") or {"engine": code["stats"].get("engine", "tree-sitter")}
+    await db.code_meta.update_one({"codebase": codebase}, {"$set": {"codebase": codebase, "name": name, "stats": code["stats"], "model": model,
+                                                                    "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
 
 
 def code_map_article(codebase: str, name: str, code: dict, project: str, project_slug: str | None = None) -> dict:
@@ -1421,8 +1425,10 @@ async def code_overview(slug: str):
         t["properties"] = sum(1 for m in ms if m.get("kind") == "property")
         t["actions"] = sum(1 for m in ms if m.get("is_action"))
     views = await db.code_views.find({"codebase": meta["codebase"]}, {"_id": 0, "path": 1, "name": 1, "kind": 1}).to_list(20000)
+    model = meta.get("model") or {}
     return {"codebase": meta["codebase"], "name": meta["name"], "stats": meta["stats"], "generated_at": iso(meta["generated_at"]),
-            "generated_by": meta.get("generated_by"), "types": types, "views": views}
+            "generated_by": meta.get("generated_by"), "types": types, "views": views, "engine": meta["stats"].get("engine", model.get("engine", "tree-sitter")),
+            "model": {k: model.get(k) for k in ("engine", "tool", "warnings", "projects", "di", "entry_points") if model.get(k) is not None}}
 
 
 @api_router.get("/projects/{slug}/code/type")
@@ -1597,12 +1603,12 @@ async def ingest_github(body: GithubIngestIn, user: dict = Depends(require_maint
     return await _ingest_from_source(files, source, user, body.project)
 
 
-async def _ingest_from_source(files: list[dict], source: dict, user: dict, target: str | None = None) -> dict:
+async def _ingest_from_source(files: list[dict], source: dict, user: dict, target: str | None = None, model: dict | None = None) -> dict:
     """Shared tail for every remote/archive source: same analysis + persistence as the folder upload."""
     if not files:
         raise HTTPException(422, "No .NET files were found at that location.")
     try:
-        result = await ingest_repository(files, user, target)
+        result = await ingest_repository(files, user, target, model)
     except HTTPException as e:
         if e.status_code == 422:
             raise HTTPException(422, "No .NET projects (.csproj) were found at that location.")
@@ -1627,6 +1633,74 @@ async def ingest_git(body: GitIngestIn, user: dict = Depends(require_maintainer)
     except SourceError as e:
         raise HTTPException(e.status, e.detail)
     return await _ingest_from_source(files, source, user, body.project)
+
+
+class LocalIn(BaseModel):
+    path: str = Field(min_length=2, max_length=500)
+    restore: bool = False
+    project: str | None = Field(default=None, max_length=120)
+
+
+def local_roots() -> list[Path]:
+    """Folders on this machine that maintainers may import from (LOCAL_IMPORT_ROOTS, separated by ';'). Empty = off."""
+    out = []
+    for part in os.environ.get("LOCAL_IMPORT_ROOTS", "").split(";"):
+        part = part.strip().strip('"')
+        if part:
+            try:
+                out.append(Path(part).expanduser().resolve())
+            except OSError:
+                pass
+    return out
+
+
+def _read_local(body: LocalIn) -> tuple[list[dict], dict, dict]:
+    """Read a solution on this machine and run the full Roslyn + MSBuild analysis on it (trusted local code only)."""
+    roots = local_roots()
+    if not roots:
+        raise HTTPException(403, "Local solution import is off. Set LOCAL_IMPORT_ROOTS in backend/.env to the folders that may be read, then restart the API.")
+    try:
+        target = Path(body.path.strip().strip('"')).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise HTTPException(404, "That path does not exist on the machine running DevAtlas.")
+    if not any(target == r or r in target.parents for r in roots):
+        raise HTTPException(403, "That path is outside the folders allowed by LOCAL_IMPORT_ROOTS.")
+    if target.is_file():
+        if target.suffix.lower() not in (".sln", ".slnx", ".csproj"):
+            raise HTTPException(400, "Pick a .sln, .slnx or .csproj file, or a folder.")
+        root = target.parent
+    elif target.is_dir():
+        root = target
+    else:
+        raise HTTPException(400, "Pick a .sln, .slnx or .csproj file, or a folder.")
+    if not roslyn.available():
+        raise HTTPException(503, "The Roslyn analyzer is not built on this machine. Run: dotnet build -c Release tools/DevAtlas.Analyzer")
+    try:
+        model = roslyn.analyze_path(target, restore=body.restore)
+    except roslyn.RoslynError as e:
+        raise HTTPException(502, f"Roslyn analysis failed: {e}")
+    files, skipped, truncated = read_tree(root)
+    if not files:
+        raise HTTPException(422, "No .NET files were found at that path.")
+    source = {"kind": "local", "name": target.name, "path": str(target), "files": len(files), "skipped": skipped, "truncated": truncated, "engine": "roslyn"}
+    return files, source, model
+
+
+@api_router.get("/local/config")
+async def local_config(user: dict = Depends(require_maintainer)):
+    return {"enabled": bool(local_roots()), "roots": [str(r) for r in local_roots()], "roslyn": roslyn.available()}
+
+
+@api_router.post("/ingest/local")
+async def ingest_local(body: LocalIn, user: dict = Depends(require_maintainer)):
+    files, source, model = await asyncio.to_thread(_read_local, body)
+    return await _ingest_from_source(files, source, user, body.project, model)
+
+
+@api_router.post("/analyze/local")
+async def analyze_local(body: LocalIn, user: dict = Depends(require_maintainer)):
+    files, source, model = await asyncio.to_thread(_read_local, body)
+    return _analysis_out(await _analyse(files, source, user["id"], body.project, keep_files=True, model=model), user)
 
 
 @api_router.post("/ingest/bitbucket")
@@ -1668,7 +1742,7 @@ async def _read_archive_upload(file: UploadFile, max_bytes: int) -> tuple[list[d
         raise HTTPException(e.status, e.detail)
 
 
-async def _analyse(files: list[dict], source: dict, owner: str | None, target: str | None = None, keep_files: bool = False) -> dict:
+async def _analyse(files: list[dict], source: dict, owner: str | None, target: str | None = None, keep_files: bool = False, model: dict | None = None) -> dict:
     target_name = None
     if target:
         t = await get_db().projects.find_one({"slug": target}, {"name": 1})
@@ -1676,10 +1750,13 @@ async def _analyse(files: list[dict], source: dict, owner: str | None, target: s
             raise HTTPException(404, "The project you are analysing for no longer exists.")
         target_name = t["name"]
     try:
-        result = await asyncio.to_thread(run_analysis, files, target_name)
+        result = await asyncio.to_thread(run_analysis, files, target_name, model)
     except AnalysisError as e:
         raise HTTPException(e.status, e.detail)
-    return remember_analysis(result, owner, files if keep_files else None, source, target)
+    entry = remember_analysis(result, owner, files if keep_files else None, source, target)
+    if keep_files and model is not None:
+        entry["model"] = model   # saving later reuses the compiler model instead of running MSBuild again
+    return entry
 
 
 def _analysis_out(entry: dict, user: dict | None) -> dict:
@@ -1767,7 +1844,7 @@ async def save_analysis(aid: str, user: dict = Depends(require_maintainer)):
     entry = _recall(aid, user["id"])
     if not entry.get("files"):
         raise HTTPException(400, "This analysis cannot be saved. Run it again while signed in.")
-    result = await _ingest_from_source(entry["files"], entry.get("source") or {"kind": "folder"}, user, entry.get("target"))
+    result = await _ingest_from_source(entry["files"], entry.get("source") or {"kind": "folder"}, user, entry.get("target"), entry.get("model"))
     forget_analysis(aid)
     return {**result, "saved": True}
 

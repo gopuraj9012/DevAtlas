@@ -16,7 +16,8 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from code_index import _short, build_code_index, methods_block
+from code_index import _short, methods_block
+from roslyn import code_index_for
 from ingest import analyze_upload
 
 TTL_SECONDS = 30 * 60
@@ -42,13 +43,13 @@ class AnalysisError(Exception):
         self.detail = detail
 
 
-def run_analysis(files: list[dict], name: str | None = None) -> dict:
+def run_analysis(files: list[dict], name: str | None = None, model: dict | None = None) -> dict:
     if not files:
         raise AnalysisError(400, "No files were sent. Pick a folder or zip that contains a .NET solution.")
     base = analyze_upload(files)
     if not base["projects"]:
         raise AnalysisError(422, "No .NET projects (.csproj) were found in those files.")
-    code = build_code_index(files)
+    code = code_index_for(files, model=model)
     solution = base["stats"]["solutions"][0].rsplit(".", 1)[0] if base["stats"]["solutions"] else None
     label = name or solution or base["projects"][0]["name"]
     types = sorted(code["types"], key=lambda t: (t["layer"], t["name"]))
@@ -58,6 +59,8 @@ def run_analysis(files: list[dict], name: str | None = None) -> dict:
         "findings": base["findings"],
         "truncated": base["truncated"],
         "projects": [{k: p.get(k) for k in ("slug", "name", "system", "framework", "stack", "packages")} for p in base["projects"]],
+        "engine": code["stats"].get("engine"),
+        "engine_note": code["stats"].get("engine_note"),
         "docs_preview": [{"title": a["title"], "section": a["section"]} for a in base["articles"]] + [{"title": f"{label}: code map", "section": "architecture"}],
         "code": {
             "stats": code["stats"],

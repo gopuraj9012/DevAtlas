@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowRight, Box, Braces, ChevronDown, CornerDownRight, Download, FileCode2, FileText, Globe, Layers, LayoutTemplate,
+  ArrowRight, Box, Braces, ChevronDown, Cpu, CornerDownRight, Download, FileCode2, FileText, Globe, Layers, LayoutTemplate, Plug,
   Link2, MousePointerClick, Network, PanelTop, Search, Send, Sparkles, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   api, download, ApiError, type CodeCall, type CodeCaller, type CodeLayer, type CodeMember, type CodeOverview, type CodeSearchHit,
-  type CodeType, type CodeView, type Confidence,
+  type CodeModelInfo, type CodeType, type CodeView, type Confidence,
 } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -188,6 +188,91 @@ function CallRow({ c, typeIds, go }: { c: CodeCall; typeIds: Set<string>; go: (n
   );
 }
 
+/* ------------------------------------------------------------------ compiler model (Roslyn) */
+
+const ENTRY_LABEL: Record<string, string> = {
+  main: "Main", top_level: "Top-level program", startup: "Startup", global_asax: "Global.asax", hosted_service: "Hosted service", azure_function: "Azure Function",
+  wcf_contract: "WCF contract", signalr_hub: "SignalR hub", http_handler: "HTTP handler/module",
+};
+
+function ModelPanel({ model, engine, note, typeIds, go }: { model?: CodeModelInfo; engine?: string; note?: string; typeIds: Set<string>; go: (n: Nav) => void }) {
+  const [open, setOpen] = useState(false);
+  if (engine !== "roslyn" || !model) {
+    return (
+      <div className="flex items-start gap-2 rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-[12.5px] text-muted-foreground">
+        <Cpu className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        <span>Mapped with the built-in parser{note ? ` (${note})` : ""}. For a compiler-accurate map with DI registrations, import from a local solution path (Analyse codebase → Local solution).</span>
+      </div>
+    );
+  }
+  const projects = model.projects ?? [];
+  const di = model.di ?? [];
+  const entries = model.entry_points ?? [];
+  const sourceOnly = projects.filter((p) => p.load === "source-only").length;
+  return (
+    <Card className="p-0">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left">
+        <Cpu className="h-4 w-4 text-primary" aria-hidden />
+        <span className="text-sm font-semibold">Compiler model</span>
+        <Pill tone="green">Roslyn{model.tool?.version ? ` · analyzer ${model.tool.version}` : ""}</Pill>
+        <span className="text-[12.5px] text-muted-foreground">{projects.length} project{projects.length === 1 ? "" : "s"}{sourceOnly ? ` (${sourceOnly} source-only)` : ""} · {di.length} DI registrations · {entries.length} entry points</span>
+        <ChevronDown className={cn("ml-auto h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && (
+        <div className="space-y-5 border-t border-border px-4 py-4">
+          <div>
+            <MicroLabel className="mb-1.5">Projects</MicroLabel>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12.5px]">
+                <thead className="text-left text-muted-foreground"><tr><th className="py-1 pr-3 font-medium">Project</th><th className="pr-3 font-medium">Framework</th><th className="pr-3 font-medium">Loaded with</th><th className="pr-3 font-medium">Files</th><th className="font-medium">Compiler errors</th></tr></thead>
+                <tbody>{projects.map((p) => (
+                  <tr key={p.name + (p.path ?? "")} className="border-t border-border/60 align-top">
+                    <td className="py-1.5 pr-3 font-mono">{p.name}{p.project_sdk ? <span className="ml-1 text-muted-foreground">({p.project_sdk.replace("Microsoft.NET.Sdk", "SDK")})</span> : !p.sdk_style ? <span className="ml-1 text-muted-foreground">(legacy csproj)</span> : null}</td>
+                    <td className="pr-3 font-mono">{p.target_frameworks.join(", ") || "?"}</td>
+                    <td className="pr-3">{p.load === "msbuild" ? <Pill tone="green">MSBuild</Pill> : <Pill tone="amber">source-only</Pill>}</td>
+                    <td className="pr-3">{p.documents}</td>
+                    <td title={p.load_note ?? undefined}>{p.errors}{p.unresolved_type_errors ? <span className="text-muted-foreground"> ({p.unresolved_type_errors} missing types)</span> : null}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            {projects.some((p) => p.unresolved_type_errors > 0) && <p className="mt-1.5 text-[11.5px] text-muted-foreground">Missing types usually mean NuGet packages were not restored. Calls into those types show as framework calls; re-import with "Restore packages" for full accuracy.</p>}
+          </div>
+          {di.length > 0 && (
+            <div>
+              <MicroLabel className="mb-1.5">Dependency injection</MicroLabel>
+              <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+                {di.map((r, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px]">
+                    {r.service ? <Ref id={r.service} typeIds={typeIds} go={go} /> : <span>?</span>}
+                    <ArrowRight className="h-3 w-3 text-muted-foreground" aria-hidden />
+                    {r.implementation ? <Ref id={r.implementation} typeIds={typeIds} go={go} /> : <span className="text-muted-foreground">factory / instance</span>}
+                    <Pill>{r.lifetime ?? "?"}</Pill>
+                    <span className="font-mono text-[11px] text-muted-foreground">{r.container}.{r.method} · {r.file}:{r.line}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {entries.length > 0 && (
+            <div>
+              <MicroLabel className="mb-1.5">Entry points</MicroLabel>
+              <div className="flex flex-wrap gap-1.5">{entries.map((e, i) => (
+                <span key={i} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px]" title={`${e.file}:${e.line}`}>
+                  <Plug className="h-3 w-3 text-primary" aria-hidden /><span className="text-muted-foreground">{ENTRY_LABEL[e.kind] ?? e.kind}</span><span className="font-mono">{e.label}</span>
+                </span>))}</div>
+            </div>
+          )}
+          {(model.warnings?.length ?? 0) > 0 && (
+            <details className="text-[12px] text-muted-foreground"><summary className="cursor-pointer">{model.warnings!.length} analyzer notes</summary>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 font-mono text-[11px]">{model.warnings!.map((w, i) => <li key={i} className="break-all">{w}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /* ------------------------------------------------------------------ type + view panels */
 
 function TypePanel({ slug, id, member, typeIds, go }: { slug: string; id: string; member?: string; typeIds: Set<string>; go: (n: Nav) => void }) {
@@ -236,6 +321,20 @@ function TypePanel({ slug, id, member, typeIds, go }: { slug: string; id: string
           {t.dependencies.length > 0 && (
             <div><MicroLabel className="mb-1">Injected dependencies</MicroLabel>
               <div className="flex flex-wrap gap-x-3 gap-y-1">{t.dependencies.map((x) => <Ref key={x} id={x} typeIds={typeIds} go={go} />)}</div>
+            </div>
+          )}
+          {(t.registered_as?.length ?? 0) > 0 && (
+            <div><MicroLabel className="mb-1">Registered for DI as</MicroLabel>
+              <div className="space-y-0.5">{t.registered_as!.map((r, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-1.5 text-[12.5px]"><Ref id={r.service} typeIds={typeIds} go={go} /><Pill>{r.lifetime ?? "?"}</Pill>
+                  <span className="font-mono text-[11px] text-muted-foreground">{r.container} · {r.file}:{r.line}</span></div>))}</div>
+            </div>
+          )}
+          {(t.registrations?.length ?? 0) > 0 && (
+            <div><MicroLabel className="mb-1">DI resolves it to</MicroLabel>
+              <div className="space-y-0.5">{t.registrations!.map((r, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-1.5 text-[12.5px]">{r.implementation ? <Ref id={r.implementation} typeIds={typeIds} go={go} /> : <span className="text-muted-foreground">a factory</span>}<Pill>{r.lifetime ?? "?"}</Pill>
+                  <span className="font-mono text-[11px] text-muted-foreground">{r.container} · {r.file}:{r.line}</span></div>))}</div>
             </div>
           )}
           {t.used_by.length > 0 && (
@@ -424,8 +523,11 @@ export function CodeMap({ slug }: { slug: string }) {
         <Button variant="secondary" onClick={save}><Download /> Download deep doc (.md)</Button>
       </div>
       <p className="text-[12px] text-muted-foreground">
-        Mapped {timeAgo(d.generated_at)}{d.generated_by ? ` by ${d.generated_by}` : ""}. Static analysis: every link shows its confidence (exact, interface, likely, ambiguous). Only names, signatures and links are stored, never method bodies.
+        Mapped {timeAgo(d.generated_at)}{d.generated_by ? ` by ${d.generated_by}` : ""}.{" "}
+        {d.engine === "roslyn" ? "Read by the Roslyn compiler: calls are bound to the exact overload, and interface calls follow the DI registrations." : "Static analysis: every link shows its confidence (exact, interface, likely, ambiguous)."}
+        {" "}Only names, signatures and links are stored, never method bodies.
       </p>
+      <ModelPanel model={d.model} engine={d.engine} note={s.engine_note} typeIds={typeIds} go={go} />
 
       <div className="grid gap-5 xl:grid-cols-[300px_1fr] [&>*]:min-w-0">
         <Card className="h-fit p-3 xl:sticky xl:top-20 xl:max-h-[calc(100vh-120px)] xl:overflow-y-auto">

@@ -396,7 +396,7 @@ def _parse_type(node, src: bytes, path: str, file_ns: str, outer: str | None, us
 # ---------------------------------------------------------------- layers, ids, routes
 
 def _base_names(t: dict) -> list[str]:
-    return [_type_name(b) for b in t["bases"]]
+    return [_type_name(b) for b in t["bases"]] + list(t.get("all_bases") or [])
 
 
 def is_controller(t: dict) -> bool:
@@ -631,16 +631,54 @@ def _scan_js(js: str, v: dict, offset: int, full: str | None = None) -> None:
 
 # ---------------------------------------------------------------- building the index
 
-def build_code_index(files: list[dict]) -> dict:
+def _from_roslyn(model: dict) -> list[dict]:
+    """Roslyn code model types -> the same shape parse_cs produces, with calls already resolved by the compiler."""
+    out = []
+    for t in model.get("types", []):
+        members = []
+        for m in t.get("members", []):
+            mm = {k: m.get(k) for k in ("kind", "name", "return_type", "type", "accessors", "line", "end_line", "file", "symbol", "implements", "overrides") if m.get(k) is not None}
+            mm["params"] = [{"name": p["name"], "type": p["type"]} for p in m.get("params", [])]
+            mm["modifiers"] = m.get("modifiers", [])
+            mm["attributes"] = [{"name": a["name"], "args": a.get("args", [])} for a in m.get("attributes", [])]
+            f = m.get("facts")
+            if f is not None:
+                data = list(f.get("data", []))
+                for st in f.get("strings", []):
+                    data += _sql_facts(st["text"], st["line"])
+                seen, uniq = set(), []
+                for d in data:
+                    if (d["kind"], d["target"].lower()) not in seen:
+                        seen.add((d["kind"], d["target"].lower()))
+                        uniq.append(d)
+                mm["facts"] = {"roslyn": True, "calls": f.get("calls", []), "news": f.get("news", []), "data": uniq[:40], "locals": {}}
+            members.append(mm)
+        out.append({
+            "kind": t["kind"], "name": t["name"], "namespace": t.get("namespace", ""), "full_name": t["full_name"], "file": t["file"],
+            "files": t.get("files") or [t["file"]], "line": t["line"], "end_line": t.get("end_line", t["line"]), "bases": t.get("bases", []),
+            "base_ids": t.get("base_ids", []), "all_bases": t.get("all_bases", []), "symbol": t.get("symbol"), "project": t.get("project"),
+            "attributes": [{"name": a["name"], "args": a.get("args", [])} for a in t.get("attributes", [])], "modifiers": t.get("modifiers", []),
+            "usings": t.get("usings", []), "outer": t.get("outer"), "members": members, "fields": dict(t.get("fields") or {}),
+            "primary_params": [{"name": p["name"], "type": p["type"]} for p in t.get("primary_params", [])],
+        })
+    return out
+
+
+def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
+    """The code map. With `roslyn` (a devatlas.codemodel/1 document from tools/DevAtlas.Analyzer) types, members and calls come
+    from the compiler; without it they come from tree-sitter and name-based resolution. Views and scripts are always parsed here."""
     cs = [f for f in files if f["path"].lower().endswith(".cs")]
     views = [f for f in files if f["path"].lower().endswith(VIEW_EXT + JS_EXT)]
     raw_types: list[dict] = []
     parse_errors = 0
-    for f in cs:
-        try:
-            raw_types.extend(parse_cs(f["path"], f["content"]))
-        except Exception:  # pragma: no cover - a single bad file must not stop the import
-            parse_errors += 1
+    if roslyn:
+        raw_types = _from_roslyn(roslyn)
+    else:
+        for f in cs:
+            try:
+                raw_types.extend(parse_cs(f["path"], f["content"]))
+            except Exception:  # pragma: no cover - a single bad file must not stop the import
+                parse_errors += 1
 
     # merge partial classes (code-behind + designer) by full name
     types: dict[str, dict] = {}
@@ -670,9 +708,12 @@ def build_code_index(files: list[dict]) -> dict:
         same = [c for c in cands if c["namespace"] == ctx["namespace"]] or [c for c in cands if c["namespace"] in ctx.get("usings", [])]
         return (same or cands)[0]
 
-    # inheritance
+    # inheritance (exact from Roslyn when present)
     for t in types.values():
-        t["base_types"] = [b["full_name"] for b in (resolve_type(x, t) for x in t["bases"]) if b is not None and b["full_name"] != t["full_name"]]
+        if roslyn:
+            t["base_types"] = [b for b in t.get("base_ids", []) if b in types and b != t["full_name"]]
+        else:
+            t["base_types"] = [b["full_name"] for b in (resolve_type(x, t) for x in t["bases"]) if b is not None and b["full_name"] != t["full_name"]]
         t["layer"] = classify(t)
     implemented_by: dict[str, list[str]] = defaultdict(list)
     for t in types.values():
@@ -711,6 +752,17 @@ def build_code_index(files: list[dict]) -> dict:
                     name_index[m["name"]].append(mid)
             else:
                 m["id"] = member_id(t["full_name"], m)
+
+    by_symbol: dict[str, str] = {}
+    for t in types.values():
+        for m in t["members"]:
+            if m.get("symbol"):
+                by_symbol[m["symbol"]] = m["id"]
+    di = (roslyn or {}).get("di", [])
+    di_impl: dict[str, list[str]] = defaultdict(list)
+    for d in di:
+        if d.get("service") and d.get("implementation") and d["implementation"] != d["service"] and d["implementation"] not in di_impl[d["service"]]:
+            di_impl[d["service"]].append(d["implementation"])
 
     def find_member(full: str, name: str, argc: int | None = None, include_bases: bool = True) -> list[str]:
         for owner in [full] + (ancestors(full) if include_bases else []):
@@ -783,6 +835,68 @@ def build_code_index(files: list[dict]) -> dict:
     callers: dict[str, list[dict]] = defaultdict(list)
     unresolved_calls = 0
     resolved_calls = 0
+
+    def roslyn_calls(t: dict, m: dict, facts: dict) -> tuple[list[dict], list[dict]]:
+        """Calls the compiler already bound. Interface calls fan out to implementations, registered ones (DI) first."""
+        nonlocal resolved_calls, unresolved_calls
+        out_calls, results, seen = [], [], set()
+        is_web = t["layer"] in ("Controller", "Razor page") or t["name"].endswith("Controller")
+        for c in facts["calls"]:
+            name, kind = c["name"], c.get("recv_kind", "none")
+            tgt_type = c.get("target_type") or ""
+            if kind in ("none", "this", "base") and name in MVC_RESULTS and is_web and tgt_type not in types:
+                results.append({"kind": MVC_RESULTS[name], "args": c.get("strings", []), "argc": c.get("argc", 0), "line": c["line"]})
+                continue
+            targets, conf, via = [], None, None
+            if c.get("target") in by_symbol:
+                targets, conf = [by_symbol[c["target"]]], "exact"
+                owner = types.get(member_owner.get(targets[0], ""))
+                if owner is not None and (owner["kind"] == "interface" or "abstract" in owner["modifiers"]):
+                    iface = owner["full_name"]
+                    registered = [x for impl in di_impl.get(iface, []) for x in find_member(impl, name, c.get("argc"))]
+                    impl = registered or impls_of(iface, name, c.get("argc"))
+                    if impl:
+                        via, conf = targets[0], "interface"
+                        targets = targets + [x for x in impl if x not in targets]
+            elif c.get("candidates"):
+                targets = [by_symbol[x] for x in c["candidates"] if x in by_symbol]
+                conf = "likely" if len(targets) == 1 else "ambiguous"
+            elif c.get("target") is None and name not in COMMON_NAMES and kind != "base":
+                # unbound (a reference is missing): fall back to a unique name match, marked as such
+                cands = [x for x in name_index.get(name, []) if member_owner.get(x) != t["full_name"] or kind in ("none", "this")]
+                if len(cands) == 1:
+                    targets, conf = cands, "likely"
+                elif 1 < len(cands) <= 4:
+                    targets, conf = cands, "ambiguous"
+            key = (name, tuple(targets) if targets else c.get("recv", ""), c.get("kind", "call"))
+            if key in seen:
+                continue
+            seen.add(key)
+            recv = c.get("recv") or ""
+            label = (f"{recv}." if recv else "") + name + ("()" if c.get("kind", "call") == "call" else "")
+            if targets:
+                resolved_calls += 1
+                out_calls.append({"label": label, "line": c["line"], "targets": targets[:6], "confidence": conf, "via": via})
+                for tg in targets[:6]:
+                    callers[tg].append({"id": m["id"], "label": f"{t['name']}.{m['name']}", "line": c["line"], "confidence": conf, "kind": "call"})
+            else:
+                unresolved_calls += 1
+                entry = {"label": label, "line": c["line"], "targets": [], "confidence": "external", "via": None}
+                if c.get("target_name"):
+                    entry["api"] = c["target_name"]
+                    entry["api_type"] = tgt_type
+                out_calls.append(entry)
+        for n in facts.get("news", []):
+            full = n.get("type_id") if n.get("type_id") in types else None
+            if full is None:
+                continue
+            ctor_ids = [by_symbol[n["target"]]] if n.get("target") in by_symbol else find_member(full, ".ctor", include_bases=False)
+            out_calls.append({"label": f"new {_type_name(n['type'])}()", "line": n["line"], "targets": ctor_ids or [full], "confidence": "exact", "via": None, "creates": full})
+            for tg in ctor_ids:
+                callers[tg].append({"id": m["id"], "label": f"{t['name']}.{m['name']}", "line": n["line"], "confidence": "exact", "kind": "new"})
+        if facts.get("data"):
+            m["data_access"] = facts["data"]
+        return out_calls, results
     for t in types.values():
         ctor = next((m for m in t["members"] if m["kind"] == "constructor"), None)
         deps = [p["type"] for p in (ctor or {}).get("params", [])] + [p["type"] for p in t.get("primary_params", [])]
@@ -792,6 +906,12 @@ def build_code_index(files: list[dict]) -> dict:
             if facts and facts.get("data"):
                 m["data_access"] = facts["data"]
             if not facts:
+                continue
+            if facts.get("roslyn"):
+                out_calls, results = roslyn_calls(t, m, facts)
+                m["calls"] = out_calls[:MAX_CALLS_PER_METHOD]
+                if results:
+                    m["results"] = results
                 continue
             scope = dict(t["fields"])
             for owner in ancestors(t["full_name"]):
@@ -1086,6 +1206,10 @@ def build_code_index(files: list[dict]) -> dict:
             "base_types": t["base_types"], "implemented_by": implemented_by.get(t["full_name"], []), "attributes": t["attributes"],
             "modifiers": t["modifiers"], "dependencies": t.get("dependencies", []), "used_by": sorted(used_by.get(t["full_name"], set())),
             "controller": t.get("controller"), "area": t.get("area"), "markup": t.get("markup"), "outer": t["outer"], "members": members,
+            **({"project": t.get("project"), "symbol": t.get("symbol"), "all_bases": t.get("all_bases", []),
+                "registered_as": [{k: d.get(k) for k in ("service", "lifetime", "container", "file", "line")} for d in di if d.get("implementation") == t["full_name"]][:20],
+                "registrations": [{k: d.get(k) for k in ("implementation", "lifetime", "container", "factory", "file", "line")} for d in di if d.get("service") == t["full_name"]][:20]}
+               if roslyn else {}),
         })
     out_views = []
     for v in parsed_views:
@@ -1102,8 +1226,18 @@ def build_code_index(files: list[dict]) -> dict:
         "front_end_links": sum(len(v["links"]) for v in parsed_views), "links_unresolved": unresolved_links,
         "ajax_calls": sum(1 for v in parsed_views for ln in v["links"] if ln["kind"] in ("ajax", "fetch", "page_method")),
         "parse_errors": parse_errors, "layers": dict(layer_counts),
+        "engine": "roslyn" if roslyn else "tree-sitter",
     }
-    return {"types": out_types, "views": out_views, "stats": stats}
+    out = {"types": out_types, "views": out_views, "stats": stats}
+    if roslyn:
+        rs = roslyn.get("stats", {})
+        stats["roslyn"] = {k: rs.get(k) for k in ("projects", "projects_msbuild", "projects_source_only", "calls_in_source", "calls_external", "calls_unresolved", "di_registrations", "seconds")}
+        stats["di_registrations"] = len(di)
+        out["model"] = {
+            "engine": "roslyn", "tool": roslyn.get("tool"), "source": roslyn.get("source"), "warnings": roslyn.get("warnings", [])[:30],
+            "projects": roslyn.get("projects", []), "di": di[:2000], "entry_points": roslyn.get("entry_points", [])[:2000],
+        }
+    return out
 
 
 def _member(types: dict, mid: str) -> dict | None:

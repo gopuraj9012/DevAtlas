@@ -284,8 +284,15 @@ export type Confidence = "exact" | "interface" | "likely" | "ambiguous" | "exter
 export interface CodeStats {
   files: number; view_files: number; script_files: number; types: number; methods: number; properties: number; actions: number;
   calls_resolved: number; calls_external: number; front_end_links: number; links_unresolved: number; ajax_calls: number; parse_errors: number;
-  layers: Partial<Record<CodeLayer, number>>;
+  layers: Partial<Record<CodeLayer, number>>; engine?: "roslyn" | "tree-sitter"; engine_note?: string; di_registrations?: number;
 }
+export interface DiRegistration { container: string; method: string; service?: string | null; implementation?: string | null; lifetime?: string | null; factory?: boolean; project: string; file: string; line: number; in?: string | null }
+export interface ModelProject {
+  name: string; path?: string | null; load: "msbuild" | "source-only"; load_note?: string | null; sdk_style: boolean; target_frameworks: string[]; output_kind?: string | null;
+  project_sdk?: string | null; project_references: string[]; packages: { name: string; version?: string | null; source: string }[]; documents: number; errors: number; unresolved_type_errors: number;
+}
+export interface EntryPoint { kind: string; id: string; label: string; file: string; line: number; project: string }
+export interface CodeModelInfo { engine?: string; tool?: { name: string; version: string; roslyn?: string }; warnings?: string[]; projects?: ModelProject[]; di?: DiRegistration[]; entry_points?: EntryPoint[] }
 export interface CodeTypeSummary {
   id: string; name: string; kind: string; layer: CodeLayer; namespace: string; file: string; controller?: string | null; markup?: string | null;
   methods: number; properties: number; actions: number;
@@ -293,6 +300,7 @@ export interface CodeTypeSummary {
 export interface CodeViewSummary { path: string; name: string; kind: string }
 export interface CodeOverview {
   codebase: string; name: string; stats: CodeStats; generated_at: string; generated_by?: string; types: CodeTypeSummary[]; views: CodeViewSummary[];
+  engine?: "roslyn" | "tree-sitter"; model?: CodeModelInfo;
 }
 export interface CodeCall { label: string; line: number; targets: string[]; confidence: Confidence; via?: string | null; creates?: string }
 export interface CodeCaller { id: string; label: string; line: number; confidence: Confidence; kind: string; ui_kind?: string; view?: string }
@@ -307,6 +315,8 @@ export interface CodeType {
   id: string; name: string; kind: string; namespace: string; full_name: string; file: string; files: string[]; line: number; layer: CodeLayer;
   bases: string[]; base_types: string[]; implemented_by: string[]; attributes: { name: string; args: string[] }[]; modifiers: string[];
   dependencies: string[]; used_by: string[]; controller?: string | null; area?: string | null; markup?: string | null; members: CodeMember[];
+  project?: string | null; registered_as?: { service: string; lifetime?: string | null; container: string; file: string; line: number }[];
+  registrations?: { implementation?: string | null; lifetime?: string | null; container: string; factory?: boolean; file: string; line: number }[];
 }
 export interface CodeLink {
   kind: string; line: number; text?: string; url?: string; action?: string | null; controller?: string | null; area?: string | null;
@@ -323,6 +333,7 @@ export interface CodeSearchHit { type: string | null; member: string | null; vie
 
 export type SignupMode = "open" | "domain" | "invite";
 export type ImportSource = "folder" | "archive" | "github" | "bitbucket" | "git";
+export interface LocalConfig { enabled: boolean; roots: string[]; roslyn: boolean }
 export interface AuthConfig { signup_mode: SignupMode; allowed_domains: string[]; import_sources: ImportSource[]; public_analysis: boolean; ai: boolean; ai_provider: AiProviderId; ai_user_keys: boolean; ai_providers: AiProvider[] }
 export type AiProviderId = "anthropic" | "gemini" | "ollama";
 export interface AiProvider { id: AiProviderId; label: string; model: string; user_key: boolean }
@@ -334,7 +345,7 @@ export interface AskResponse {
 }
 
 export interface AnalysisResult {
-  name: string;
+  name: string; engine?: "roslyn" | "tree-sitter"; engine_note?: string | null;
   stats: IngestResult["stats"]; findings: IngestFinding[]; truncated: boolean;
   projects: { slug: string; name: string; system: System; framework: string; stack: string[]; packages: string[] }[];
   docs_preview: { title: string; section: string }[];

@@ -28,6 +28,13 @@ export function AnalysisReport({ r, banner, actions }: { r: AnalysisResult; bann
         <Stat label="Views" value={cs.view_files} hint={`${cs.ajax_calls} AJAX calls`} />
         <Stat label="Risk patterns" value={risks.length} />
       </div>
+      {r.engine && (
+        <p className="text-[12.5px] text-muted-foreground">
+          {r.engine === "roslyn"
+            ? <>Code read by the <strong className="text-foreground">Roslyn compiler</strong>{cs.di_registrations ? `, with ${cs.di_registrations} dependency-injection registrations` : ""}.</>
+            : <>Code read by the built-in parser{r.engine_note ? ` (${r.engine_note})` : ""}.</>}
+        </p>
+      )}
       {r.truncated && (
         <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/5 px-4 py-3 text-[13px]"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />Some files were skipped because of a size limit; results cover what was read.</div>
       )}
