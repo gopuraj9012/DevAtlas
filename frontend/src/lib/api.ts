@@ -22,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-type ApiOptions = { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal };
+type ApiOptions = { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> };
 
 function describe(detail: unknown, status: number): string {
   if (typeof detail === "string") return detail;
@@ -35,7 +35,7 @@ function describe(detail: unknown, status: number): string {
 }
 
 export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const isForm = opts.body instanceof FormData;
@@ -323,12 +323,14 @@ export interface CodeSearchHit { type: string | null; member: string | null; vie
 
 export type SignupMode = "open" | "domain" | "invite";
 export type ImportSource = "folder" | "archive" | "github" | "bitbucket" | "git";
-export interface AuthConfig { signup_mode: SignupMode; allowed_domains: string[]; import_sources: ImportSource[]; public_analysis: boolean; ai: boolean }
+export interface AuthConfig { signup_mode: SignupMode; allowed_domains: string[]; import_sources: ImportSource[]; public_analysis: boolean; ai: boolean; ai_provider: AiProviderId; ai_user_keys: boolean; ai_providers: AiProvider[] }
+export type AiProviderId = "anthropic" | "gemini" | "ollama";
+export interface AiProvider { id: AiProviderId; label: string; model: string; user_key: boolean }
 
 export interface AskRef { kind: "method" | "property" | "view" | "doc"; id: string; type?: string; label: string; file: string | null; line: number | null; layer: string }
 export interface AskResponse {
   answer: string; chain: { node: string; step: string }[]; related: string[]; confidence: "high" | "medium" | "low";
-  follow_ups: string[]; refs: Record<string, AskRef>; ai: boolean; model: string | null; project: string; codebase: string;
+  follow_ups: string[]; refs: Record<string, AskRef>; ai: boolean; model: string | null; provider: AiProviderId | null; own_key: boolean; project: string; codebase: string;
 }
 
 export interface AnalysisResult {
@@ -347,7 +349,7 @@ export interface AnalysisEnvelope {
   analysis_id: string; expires_in: number; saved: false; can_save: boolean; target: string | null;
   source: IngestResult["source"] | { kind: string; name?: string } | null; result: AnalysisResult;
 }
-export interface AppSettings extends Omit<AuthConfig, "ai"> { ai_enabled: boolean; session_days: number; updated_at: string | null; updated_by: string | null }
+export interface AppSettings extends Omit<AuthConfig, "ai" | "ai_user_keys" | "ai_providers"> { ai_enabled: boolean; ai_model: string; ollama_url: string; allow_user_keys: boolean; session_days: number; updated_at: string | null; updated_by: string | null }
 export interface AdminUser extends User { active: boolean; origin: Origin; created_at: string | null; last_login_at: string | null }
 export interface Invite {
   id: string; code: string; email: string | null; role: Role; created_at: string; expires_at: string; created_by: string;

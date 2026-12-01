@@ -2,20 +2,93 @@ import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, typ
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  ArrowRight, Bot, Box, Braces, FileCode2, FileText, LayoutTemplate, Loader2, Network, PanelTop, RotateCcw, ScanSearch, Send, Sparkles,
+  ArrowRight, Bot, Box, Braces, FileCode2, FileText, KeyRound, LayoutTemplate, Loader2, Network, PanelTop, RotateCcw, ScanSearch, Send, Sparkles,
   Workflow, type LucideIcon,
 } from "lucide-react";
-import { api, type AskRef, type AskResponse, type AuthConfig, type Project } from "@/lib/api";
+import { api, type AiProviderId, type AskRef, type AskResponse, type AuthConfig, type Project } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, initials } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Select } from "@/components/ui/input";
+import { Input, Label, Select } from "@/components/ui/input";
 import { EmptyPanel, ErrorBanner, PageHeader, Pill } from "@/components/kb/Bits";
 import { Inline } from "@/components/kb/BlockRenderer";
 
 type Turn = { id: number; question: string; reply?: AskResponse; error?: unknown };
+type OwnKey = { provider: AiProviderId; key: string; model: string; remember: boolean };
+
+const KEY_STORE = "devatlas.ai-key";
+const PROVIDER_NAME: Record<AiProviderId, string> = { anthropic: "Claude", gemini: "Gemini", ollama: "Ollama" };
+const KEY_HELP: Partial<Record<AiProviderId, { url: string; hint: string }>> = {
+  anthropic: { url: "https://platform.claude.com", hint: "Claude Console → API Keys (starts with sk-ant-)" },
+  gemini: { url: "https://aistudio.google.com/apikey", hint: "Google AI Studio → Get API key" },
+};
+
+/** A person's own key lives only in this browser: sessionStorage by default, localStorage when they ask to remember it. */
+function loadOwnKey(): OwnKey | null {
+  try {
+    const raw = localStorage.getItem(KEY_STORE) ?? sessionStorage.getItem(KEY_STORE);
+    return raw ? (JSON.parse(raw) as OwnKey) : null;
+  } catch {
+    return null;
+  }
+}
+function storeOwnKey(k: OwnKey | null) {
+  localStorage.removeItem(KEY_STORE);
+  sessionStorage.removeItem(KEY_STORE);
+  if (k) (k.remember ? localStorage : sessionStorage).setItem(KEY_STORE, JSON.stringify(k));
+}
+const mask = (key: string) => (key.length > 10 ? `${key.slice(0, 6)}…${key.slice(-4)}` : "••••");
+
+function KeyPanel({ config, current, onSave, onClose }: { config?: AuthConfig; current: OwnKey | null; onSave: (k: OwnKey | null) => void; onClose: () => void }) {
+  const options = (config?.ai_providers ?? []).filter((p) => p.user_key);
+  const [provider, setProvider] = useState<AiProviderId>(current?.provider ?? "gemini");
+  const [key, setKey] = useState("");
+  const [model, setModel] = useState(current?.provider === provider ? current.model : "");
+  const [remember, setRemember] = useState(current?.remember ?? false);
+  const help = KEY_HELP[provider];
+  const def = options.find((p) => p.id === provider)?.model ?? "";
+  return (
+    <Card className="mb-3 p-4">
+      <div className="flex items-center gap-2 text-sm font-semibold"><KeyRound className="h-4 w-4 text-primary" aria-hidden />Use your own AI key</div>
+      <p className="mt-1 text-[12.5px] text-muted-foreground">
+        The key stays in this browser and is sent only with your questions. DevAtlas never saves it. Usage is billed to your own account with that provider.
+      </p>
+      <form className="mt-3 grid gap-3 md:grid-cols-[210px_1fr_180px]" onSubmit={(e) => {
+        e.preventDefault();
+        const k = key.trim() || (current?.provider === provider ? current.key : "");
+        if (k) onSave({ provider, key: k, model: model.trim(), remember });
+      }}>
+        <div>
+          <Label htmlFor="own-provider">Provider</Label>
+          <Select id="own-provider" value={provider} onChange={(e) => { setProvider(e.target.value as AiProviderId); setModel(""); }}>
+            {options.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="own-key">API key</Label>
+          <Input id="own-key" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} className="font-mono"
+            placeholder={current?.provider === provider ? `Saved: ${mask(current.key)} (leave blank to keep)` : "Paste your key"} />
+          {help && <a href={help.url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-[11.5px] text-primary hover:underline">Get a key: {help.hint}</a>}
+        </div>
+        <div>
+          <Label htmlFor="own-model">Model (optional)</Label>
+          <Input id="own-model" value={model} onChange={(e) => setModel(e.target.value)} className="font-mono" placeholder={def} />
+        </div>
+        <label className="flex items-center gap-2 text-[12.5px] md:col-span-3">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />
+          Remember on this browser (otherwise it is forgotten when you close the tab). Don't tick this on a shared computer.
+        </label>
+        <div className="flex flex-wrap gap-2 md:col-span-3">
+          <Button type="submit" disabled={!key.trim() && current?.provider !== provider}>Use this key</Button>
+          {current && <Button type="button" variant="secondary" onClick={() => onSave(null)}>Remove my key</Button>}
+          <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
 
 const LAYER_ICON: Record<string, LucideIcon> = {
   View: LayoutTemplate, Controller: Network, "Razor page": PanelTop, "Web Forms page": LayoutTemplate, Service: Workflow, BAL: Workflow,
@@ -112,6 +185,7 @@ function ReplyCard({ turn, onAsk }: { turn: Turn; onAsk: (q: string) => void }) 
         <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-hidden><Sparkles className="h-3.5 w-3.5" /></span>
         <span className="text-sm font-semibold">DevAtlas</span>
         {r.ai ? <Pill tone={r.confidence === "high" ? "green" : r.confidence === "medium" ? "amber" : "orange"}>{r.confidence} confidence</Pill> : <Pill tone="amber">code map only</Pill>}
+        {r.ai && r.provider && <Pill mono>{r.model ?? PROVIDER_NAME[r.provider]}{r.own_key ? " · your key" : ""}</Pill>}
         <span className="ml-auto text-[11px] text-muted-foreground">{Object.keys(r.refs).length} code map nodes read</span>
       </div>
       <AnswerText text={r.answer} refs={r.refs} project={r.project} />
@@ -144,6 +218,11 @@ export default function Ask() {
   const slug = params.get("project") ?? mapped[0]?.slug ?? "";
   const project = mapped.find((p) => p.slug === slug);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [ownKey, setOwnKey] = useState<OwnKey | null>(loadOwnKey);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const keysAllowed = !!config.data?.ai_user_keys;
+  const activeKey = keysAllowed ? ownKey : null;
+  const saveKey = (k: OwnKey | null) => { storeOwnKey(k); setOwnKey(k); setKeyOpen(false); };
   const [text, setText] = useState("");
   const counter = useRef(0);
   const bottom = useRef<HTMLDivElement>(null);
@@ -152,7 +231,10 @@ export default function Ask() {
 
   const ask = useMutation({
     mutationFn: ({ question, history }: { id: number; question: string; history: { role: string; content: string }[] }) =>
-      api<AskResponse>(`/projects/${slug}/ask`, { body: { question, history } }),
+      api<AskResponse>(`/projects/${slug}/ask`, {
+        body: { question, history },
+        headers: activeKey ? { "X-AI-Provider": activeKey.provider, "X-AI-Key": activeKey.key, ...(activeKey.model ? { "X-AI-Model": activeKey.model } : {}) } : undefined,
+      }),
     onSuccess: (reply, v) => setTurns((ts) => ts.map((t) => (t.id === v.id ? { ...t, reply } : t))),
     onError: (error, v) => setTurns((ts) => ts.map((t) => (t.id === v.id ? { ...t, error } : t))),
   });
@@ -188,12 +270,16 @@ export default function Ask() {
           action={<Link to="/ingest"><Button>Analyse a codebase</Button></Link>} />
       ) : (
         <div className="mx-auto max-w-[900px]">
-          {config.data && !config.data.ai && (
-            <div className="mb-4 rounded-xl border border-warning/30 bg-warning/5 px-4 py-3 text-[13px]">
-              AI answers are off ({user?.role === "owner" ? "set ANTHROPIC_API_KEY in backend/.env, or switch them on in Admin → Settings" : "an owner needs to set them up"}).
-              You still get the matching chain from the code map, without the written explanation.
+          {config.data && !config.data.ai && !activeKey && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/5 px-4 py-3 text-[13px]">
+              <span className="min-w-0 flex-1">
+                AI answers aren't set up on the server ({user?.role === "owner" ? "add a key in backend/.env or pick a provider in Admin → Settings" : "an owner can set them up"}).
+                You still get the matching chain from the code map{keysAllowed ? ", or you can use your own Claude or Gemini key" : ""}.
+              </span>
+              {keysAllowed && !keyOpen && <Button size="sm" variant="secondary" onClick={() => setKeyOpen(true)}><KeyRound /> Use my own key</Button>}
             </div>
           )}
+          {keyOpen && keysAllowed && <KeyPanel config={config.data} current={ownKey} onSave={saveKey} onClose={() => setKeyOpen(false)} />}
           {turns.length === 0 && (
             <Card className="p-6">
               <div className="flex items-center gap-2 text-sm font-semibold"><Bot className="h-4 w-4 text-primary" aria-hidden />Try asking about {project?.name ?? "this codebase"}</div>
@@ -225,9 +311,15 @@ export default function Ask() {
           <div ref={bottom} />
           <div className="sticky bottom-9 z-10 mt-6 rounded-2xl border border-border bg-card/95 p-2 shadow-lift backdrop-blur">
             <div className="flex items-end gap-2">
-              <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={1} placeholder={`Ask about ${project?.name ?? "the code"}… e.g. Where do we write to the Orders table?`}
+              <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={1} placeholder={`Ask about ${project?.name ?? "the code"}…`}
                 aria-label="Your question" className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-3 py-2 text-[14.5px] outline-none placeholder:text-muted-foreground" />
               {turns.length > 0 && <Button variant="ghost" size="icon" onClick={() => setTurns([])} aria-label="New conversation" title="New conversation"><RotateCcw /></Button>}
+              {keysAllowed && (
+                <Button variant={activeKey ? "secondary" : "ghost"} size={activeKey ? "default" : "icon"} onClick={() => setKeyOpen(!keyOpen)}
+                  aria-label={activeKey ? `Using your ${PROVIDER_NAME[activeKey.provider]} key` : "Use your own AI key"} title={activeKey ? `Using your ${PROVIDER_NAME[activeKey.provider]} key ${mask(activeKey.key)}` : "Use your own AI key"}>
+                  <KeyRound />{activeKey && <span className="text-[12px]">{PROVIDER_NAME[activeKey.provider]}</span>}
+                </Button>
+              )}
               <Button onClick={() => send(text)} disabled={!text.trim() || ask.isPending || !slug} aria-label="Ask"><Send /> Ask</Button>
             </div>
           </div>

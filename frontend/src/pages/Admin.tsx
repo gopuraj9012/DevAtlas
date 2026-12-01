@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, Copy, History, Lock, MailPlus, Search, Settings2, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
-  api, type AdminSummary, type AdminUser, type AppSettings, type AuditEntry, type ImportSource, type Invite, type Role, type SignupMode,
+  api, type AdminSummary, type AdminUser, type AiProviderId, type AppSettings, type AuditEntry, type AuthConfig, type ImportSource, type Invite, type Role, type SignupMode,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, initials, timeAgo } from "@/lib/utils";
@@ -221,21 +221,29 @@ function SettingsTab() {
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [publicAnalysis, setPublicAnalysis] = useState(true);
   const [aiEnabled, setAiEnabled] = useState(true);
+  const [provider, setProvider] = useState<AiProviderId>("anthropic");
+  const [model, setModel] = useState("");
+  const [ollamaUrl, setOllamaUrl] = useState("");
+  const [userKeys, setUserKeys] = useState(true);
+  const providers = useQuery({ queryKey: ["auth-config"], queryFn: () => api<AuthConfig>("/auth/config"), staleTime: 60_000 });
   useEffect(() => {
     if (!q.data) return;
     setMode(q.data.signup_mode); setDomains(q.data.allowed_domains.join(", ")); setDays(q.data.session_days); setSources(q.data.import_sources);
     setPublicAnalysis(q.data.public_analysis);
     setAiEnabled(q.data.ai_enabled);
+    setProvider(q.data.ai_provider); setModel(q.data.ai_model); setOllamaUrl(q.data.ollama_url); setUserKeys(q.data.allow_user_keys);
   }, [q.data]);
   const save = useMutation({
     mutationFn: () => api<AppSettings>("/admin/settings", {
       method: "PUT",
-      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis, ai_enabled: aiEnabled },
+      body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis, ai_enabled: aiEnabled,
+        ai_provider: provider, ai_model: model.trim(), ollama_url: ollamaUrl.trim(), allow_user_keys: userKeys },
     }),
     onSuccess: () => { refresh(); toast.success("Settings saved"); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save settings"),
   });
-  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis || aiEnabled !== q.data.ai_enabled);
+  const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis || aiEnabled !== q.data.ai_enabled
+    || provider !== q.data.ai_provider || model.trim() !== q.data.ai_model || ollamaUrl.trim() !== q.data.ollama_url || userKeys !== q.data.allow_user_keys);
 
   if (q.isLoading) return <ListSkeleton rows={4} />;
   if (q.isError) return <ErrorBanner error={q.error} onRetry={() => q.refetch()} />;
@@ -285,9 +293,45 @@ function SettingsTab() {
           <span className={cn("relative h-4 w-7 rounded-full transition-colors", aiEnabled ? "bg-primary" : "bg-input")} aria-hidden>
             <span className={cn("absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all", aiEnabled ? "left-3.5" : "left-0.5")} />
           </span>
-          {aiEnabled ? "On: answers are written by Claude from the code map" : "Off: the chat shows only the matching code chain"}
+          {aiEnabled ? "On: answers are written by AI from the code map" : "Off: the chat shows only the matching code chain"}
         </button>
-        <p className="mt-2 text-[12px] text-muted-foreground">Needs ANTHROPIC_API_KEY in backend/.env. Only names, signatures, file paths, line numbers, table names and doc excerpts are sent, never source code. Each question is logged with its token use.</p>
+        {aiEnabled && (
+          <div className="mt-4 grid max-w-3xl gap-3 md:grid-cols-3">
+            <div>
+              <Label htmlFor="set-provider">Server provider</Label>
+              <Select id="set-provider" value={provider} onChange={(e) => setProvider(e.target.value as AiProviderId)}>
+                {(providers.data?.ai_providers ?? []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="set-model">Model (blank = default)</Label>
+              <Input id="set-model" value={model} onChange={(e) => setModel(e.target.value)} className="font-mono"
+                placeholder={providers.data?.ai_providers.find((p) => p.id === provider)?.model ?? ""} />
+            </div>
+            {provider === "ollama" && (
+              <div>
+                <Label htmlFor="set-ollama">Ollama address</Label>
+                <Input id="set-ollama" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} className="font-mono" placeholder="http://127.0.0.1:11434" />
+              </div>
+            )}
+          </div>
+        )}
+        {aiEnabled && (
+          <p className="mt-2 text-[12px] text-muted-foreground">
+            {provider === "anthropic" ? "Needs ANTHROPIC_API_KEY in backend/.env." : provider === "gemini" ? "Needs GEMINI_API_KEY in backend/.env." : `Needs Ollama running on that address with the model pulled (ollama pull ${model.trim() || "qwen2.5:7b"}). Nothing leaves your network.`}
+            {" "}Restart the API after changing backend/.env.
+          </p>
+        )}
+        {aiEnabled && (
+          <button type="button" role="switch" aria-checked={userKeys} onClick={() => setUserKeys(!userKeys)}
+            className={cn("mt-4 inline-flex h-9 items-center gap-2.5 rounded-lg border px-3 text-[13px] font-medium transition-colors", userKeys ? "border-primary bg-accent text-primary" : "border-border text-muted-foreground hover:bg-secondary")}>
+            <span className={cn("relative h-4 w-7 rounded-full transition-colors", userKeys ? "bg-primary" : "bg-input")} aria-hidden>
+              <span className={cn("absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all", userKeys ? "left-3.5" : "left-0.5")} />
+            </span>
+            {userKeys ? "People may use their own Claude or Gemini key" : "Only the server provider is used"}
+          </button>
+        )}
+        <p className="mt-2 text-[12px] text-muted-foreground">Only names, signatures, file paths, line numbers, table names and doc excerpts are sent, never source code. A person's own key stays in their browser and is never stored on the server. Each question is logged with its provider and token use.</p>
       </Card>
       <Card className="p-5">
         <h2 className="font-semibold">Codebase import sources</h2>

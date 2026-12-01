@@ -43,7 +43,7 @@ from analysis import (  # noqa: E402
     recall as recall_analysis, remember as remember_analysis, run_analysis,
 )
 from report import build_pdf  # noqa: E402
-from codeqa import CodeGraph, QAError, ai_available, ask_claude  # noqa: E402
+from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, build_code_index, methods_block, to_markdown as code_to_markdown  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
 from impact import build_graph  # noqa: E402
@@ -273,7 +273,11 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "session_days": 7,
     "import_sources": list(IMPORT_SOURCES),
     "public_analysis": True,        # quick analysis of small apps without signing in (never saved)
-    "ai_enabled": True,             # "Ask the codebase" answers from Claude (needs ANTHROPIC_API_KEY)
+    "ai_enabled": True,             # "Ask the codebase" written answers
+    "ai_provider": "anthropic",     # anthropic | gemini | ollama: the server's own provider
+    "ai_model": "",                 # blank = the provider's default model
+    "ollama_url": "http://127.0.0.1:11434",
+    "allow_user_keys": True,        # people may paste their own Claude or Gemini key in the chat (never stored)
     "updated_at": None,
     "updated_by": None,
 }
@@ -333,7 +337,9 @@ async def auth_config():
     """What the sign-in page and import screen need to know. Contains no secrets."""
     s = await get_settings()
     return {"signup_mode": s["signup_mode"], "allowed_domains": s["allowed_domains"], "import_sources": s["import_sources"], "public_analysis": s["public_analysis"],
-            "ai": s["ai_enabled"] and ai_available()}
+            "ai": s["ai_enabled"] and ai_available(s["ai_provider"]), "ai_provider": s["ai_provider"],
+            "ai_user_keys": s["ai_enabled"] and s["allow_user_keys"],
+            "ai_providers": [{"id": k, "label": v["label"], "model": v["model"], "user_key": v["user_key"]} for k, v in PROVIDERS.items()]}
 
 
 async def _valid_invite(code: str, email: str) -> dict:
@@ -411,6 +417,10 @@ class SettingsIn(BaseModel):
     import_sources: list[Literal["folder", "archive", "github", "bitbucket", "git"]] | None = None
     public_analysis: bool | None = None
     ai_enabled: bool | None = None
+    ai_provider: Literal["anthropic", "gemini", "ollama"] | None = None
+    ai_model: str | None = Field(default=None, max_length=80)
+    ollama_url: str | None = Field(default=None, max_length=200)
+    allow_user_keys: bool | None = None
 
 
 class InviteIn(BaseModel):
@@ -475,6 +485,14 @@ async def admin_put_settings(body: SettingsIn, actor: dict = Depends(require_own
         changes["allowed_domains"] = domains
     if "import_sources" in changes:
         changes["import_sources"] = [s for s in IMPORT_SOURCES if s in changes["import_sources"]]
+    if "ai_model" in changes:
+        changes["ai_model"] = changes["ai_model"].strip()
+        if changes["ai_model"] and not MODEL_RX.match(changes["ai_model"]):
+            raise HTTPException(400, "A model name may use letters, digits and . _ : / - only.")
+    if "ollama_url" in changes:
+        changes["ollama_url"] = changes["ollama_url"].strip().rstrip("/")
+        if not re.match(r"^https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?$", changes["ollama_url"]):
+            raise HTTPException(400, "The Ollama address must look like http://127.0.0.1:11434.")
     mode = changes.get("signup_mode", before["signup_mode"])
     if mode == "domain" and not changes.get("allowed_domains", before["allowed_domains"]):
         raise HTTPException(400, "Add at least one allowed domain before limiting sign-up by domain.")
@@ -1477,8 +1495,26 @@ def _claude():
     return state["claude"]
 
 
+def _own_ai(request: Request, settings: dict) -> tuple[str, str, str | None] | None:
+    """A person's own key from the X-AI-* headers. Used for this one request only: never stored, logged or echoed."""
+    key = (request.headers.get("x-ai-key") or "").strip()
+    if not key:
+        return None
+    if not (settings["ai_enabled"] and settings["allow_user_keys"]):
+        raise HTTPException(403, "An owner has turned off personal AI keys in Admin → Settings.")
+    provider = (request.headers.get("x-ai-provider") or "").strip().lower()
+    if provider not in PROVIDERS or not PROVIDERS[provider]["user_key"]:
+        raise HTTPException(400, "Pick Claude or Gemini for your own key.")
+    if len(key) > 300 or not re.fullmatch(r"[\x21-\x7e]+", key):
+        raise HTTPException(400, "That doesn't look like an API key.")
+    model = (request.headers.get("x-ai-model") or "").strip() or None
+    if model and not MODEL_RX.match(model):
+        raise HTTPException(400, "A model name may use letters, digits and . _ : / - only.")
+    return provider, key, model
+
+
 @api_router.post("/projects/{slug}/ask")
-async def ask_codebase(slug: str, body: AskIn, user: dict = Depends(current_user)):
+async def ask_codebase(slug: str, body: AskIn, request: Request, user: dict = Depends(current_user)):
     project, meta = await _codebase_for(slug)
     now_t = datetime.now(timezone.utc).timestamp()
     q = _ask_hits[user["id"]]
@@ -1490,28 +1526,38 @@ async def ask_codebase(slug: str, body: AskIn, user: dict = Depends(current_user
     graph = await _code_graph(meta)
     pack, refs = await asyncio.to_thread(graph.pack, body.question)
     settings = await get_settings()
-    use_ai = settings["ai_enabled"] and ai_available() and bool(refs)
+    own = _own_ai(request, settings)
+    provider = own[0] if own else settings["ai_provider"]
+    use_ai = bool(refs) and (bool(own) or (settings["ai_enabled"] and ai_available(provider)))
     usage = None
     if use_ai:
         try:
-            data, usage = await ask_claude(_claude(), body.question, pack, meta["name"], body.history)
+            if own:
+                data, usage = await ask_ai(provider, body.question, pack, meta["name"], body.history, key=own[1], model=own[2])
+            else:
+                data, usage = await ask_ai(provider, body.question, pack, meta["name"], body.history, model=settings["ai_model"] or None,
+                                           ollama_url=settings["ollama_url"], client=_claude() if provider == "anthropic" else None)
         except QAError as e:
             raise HTTPException(e.status, e.detail)
     elif not refs:
         data = {"answer": "I couldn't find anything in this code map that matches the question. Try naming a class, method, page, table or route.",
                 "chain": [], "related": [], "confidence": "low", "follow_ups": []}
     else:
-        why = "AI answers are switched off by an owner." if not settings["ai_enabled"] else "AI answers need ANTHROPIC_API_KEY in backend/.env."
+        env = " or ".join(PROVIDERS[provider]["env"][:1]) or "a configured provider"
+        why = ("AI answers are switched off by an owner." if not settings["ai_enabled"]
+               else f"AI answers need {env} in backend/.env, or your own key (the key button next to Ask).")
         data = {"answer": f"{why} Here is the part of the code map that matches your question, ordered from the front end down to data access.",
                 "chain": graph.plain_chain(refs), "related": [], "confidence": "low", "follow_ups": []}
     chain = [c for c in data.get("chain", []) if isinstance(c, dict) and c.get("node") in refs]
     related = [r for r in data.get("related", []) if r in refs and r not in {c["node"] for c in chain}]
     await get_db().ai_usage.insert_one({
         "at": now(), "user_id": user["id"], "user_name": user["name"], "codebase": meta["codebase"], "project": project["slug"],
-        "question": body.question[:300], "ai": use_ai, "nodes": len(refs), **(usage or {}),
+        "question": body.question[:300], "ai": use_ai, "nodes": len(refs), "provider": provider if use_ai else None,
+        "key_source": ("user" if own else "server") if use_ai else None, **(usage or {}),
     })
     return {"answer": data.get("answer", ""), "chain": chain, "related": related, "confidence": data.get("confidence", "low"),
             "follow_ups": data.get("follow_ups", [])[:3], "refs": refs, "ai": use_ai, "model": (usage or {}).get("model"),
+            "provider": provider if use_ai else None, "own_key": bool(own) and use_ai,
             "project": project["slug"], "codebase": meta["codebase"]}
 
 

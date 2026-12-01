@@ -28,7 +28,7 @@ def test_admin_requires_owner(client, member, maintainer, path):
 
 def test_auth_config_is_public(client):
     r = client.get("/api/auth/config")
-    assert r.status_code == 200 and set(r.json()) == {"signup_mode", "allowed_domains", "import_sources", "public_analysis", "ai"}
+    assert r.status_code == 200 and set(r.json()) == {"signup_mode", "allowed_domains", "import_sources", "public_analysis", "ai", "ai_provider", "ai_user_keys", "ai_providers"}
 
 
 def test_list_users_shape(client, owner, member):

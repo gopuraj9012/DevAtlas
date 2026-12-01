@@ -83,7 +83,9 @@ docker exec devatlas-mongo mongosh devatlas --quiet --eval "db.users.deleteMany(
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.
 
 - It answers from the saved code map and docs, so analyse and save a codebase first.
-- Written answers use Claude. Add `ANTHROPIC_API_KEY=...` to `backend/.env` and restart the API. Without a key (or with AI switched off in Admin → Settings) you still get the matching chain from the code map.
+- Written answers come from an AI provider. An owner picks the server's provider in **Admin → Settings**: Claude (`ANTHROPIC_API_KEY`), Gemini (`GEMINI_API_KEY`) or a local Ollama model (no key; nothing leaves your network). Put the key in `backend/.env` and restart the API.
+- **Your own key:** anyone can press the key button next to **Ask** and paste their own Claude or Gemini key. It stays in their browser (forgotten when the tab closes unless they tick "Remember"), is sent only with their questions, and is never saved on the server. Owners can turn this off.
+- Without any key you still get the matching chain from the code map.
 - Only names, signatures, file paths, line numbers, table names and short doc excerpts are sent to the AI, never source code. Each question is logged with its token use; 40 questions per person per hour.
 
 ## Importing a codebase

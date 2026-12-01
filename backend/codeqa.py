@@ -356,14 +356,24 @@ def _short(mid: str) -> str:
 
 # ---------------------------------------------------------------- Claude
 
-def ai_available() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+PROVIDERS: dict[str, dict] = {
+    "anthropic": {"label": "Claude (Anthropic)", "model": MODEL, "env": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), "user_key": True},
+    "gemini": {"label": "Gemini (Google)", "model": "gemini-2.5-flash", "env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "user_key": True},
+    "ollama": {"label": "Ollama (local model)", "model": "qwen2.5:7b", "env": (), "user_key": False},
+}
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
+JSON_RULE = "\n\nReply with one JSON object only, no prose around it, matching this JSON schema:\n" + json.dumps(ANSWER_SCHEMA)
 
 
-async def ask_claude(client, question: str, pack: str, codebase: str, history: list[dict]) -> tuple[dict, dict]:
-    """One grounded answer. Returns (parsed answer, usage)."""
-    import anthropic  # imported lazily so the API runs without the package configured
+def ai_available(provider: str = "anthropic") -> bool:
+    """Whether the server itself can answer with this provider (a key in backend/.env, or a configured Ollama)."""
+    if provider == "ollama":
+        return True
+    return any(os.environ.get(k) for k in PROVIDERS.get(provider, {}).get("env", ()))
 
+
+def _messages(question: str, pack: str, codebase: str, history: list[dict]) -> list[dict]:
     messages = []
     for h in history[-6:]:
         if h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str) and h["content"].strip():
@@ -371,9 +381,97 @@ async def ask_claude(client, question: str, pack: str, codebase: str, history: l
     if messages and messages[0]["role"] != "user":
         messages = messages[1:]
     messages.append({"role": "user", "content": f"Codebase: {codebase}\n\nCONTEXT PACK (one JSON node per line):\n{pack}\n\nQUESTION: {question}"})
+    return messages
+
+
+def _parse(text: str) -> dict:
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t)
+    try:
+        data = json.loads(t)
+        if isinstance(data, dict) and isinstance(data.get("answer"), str):
+            return data
+    except json.JSONDecodeError:
+        pass
+    return {"answer": text or "No answer was returned.", "chain": [], "related": [], "confidence": "low", "follow_ups": []}
+
+
+async def ask_ai(provider: str, question: str, pack: str, codebase: str, history: list[dict], *,
+                 key: str | None = None, model: str | None = None, ollama_url: str | None = None, client=None) -> tuple[dict, dict]:
+    """Route one grounded question to a provider. `key` is a person's own key: used for this call only, never stored or logged."""
+    if provider == "anthropic":
+        if key:
+            import anthropic
+            client = anthropic.AsyncAnthropic(api_key=key, max_retries=1)
+        return await ask_claude(client, question, pack, codebase, history, model=model, own_key=bool(key))
+    if provider == "gemini":
+        server_key = next((os.environ[k] for k in PROVIDERS["gemini"]["env"] if os.environ.get(k)), "")
+        return await _ask_gemini(key or server_key, model or PROVIDERS["gemini"]["model"], question, pack, codebase, history, own_key=bool(key))
+    if provider == "ollama":
+        return await _ask_ollama(ollama_url or "http://127.0.0.1:11434", model or PROVIDERS["ollama"]["model"], question, pack, codebase, history)
+    raise QAError(400, "Unknown AI provider.")
+
+
+async def _ask_gemini(key: str, model: str, question, pack, codebase, history, *, own_key: bool) -> tuple[dict, dict]:
+    import httpx
+
+    if not key:
+        raise QAError(503, "Gemini needs GEMINI_API_KEY in backend/.env, or your own key.")
+    contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                for m in _messages(question, pack, codebase, history)]
+    body = {"systemInstruction": {"parts": [{"text": SYSTEM + JSON_RULE}]}, "contents": contents,
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 8192}}
+    try:
+        async with httpx.AsyncClient(timeout=90) as http:
+            r = await http.post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": key})
+    except httpx.HTTPError:
+        raise QAError(502, "Could not reach the Gemini API from the server.")
+    if r.status_code in (401, 403) or (r.status_code == 400 and "API_KEY" in r.text):
+        raise QAError(400, "Your Gemini API key was rejected.") if own_key else QAError(503, "The Gemini API key on the server was rejected. Check GEMINI_API_KEY in backend/.env.")
+    if r.status_code == 404:
+        raise QAError(400, f"Gemini has no model called {model}. Pick another model.")
+    if r.status_code == 429:
+        raise QAError(429, "Gemini is rate limiting this key right now (free keys have low limits). Try again in a minute.")
+    if r.status_code >= 400:
+        raise QAError(502, f"Gemini API error ({r.status_code}).")
+    j = r.json()
+    cand = (j.get("candidates") or [{}])[0]
+    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
+    meta = j.get("usageMetadata") or {}
+    usage = {"input_tokens": meta.get("promptTokenCount", 0), "output_tokens": meta.get("candidatesTokenCount", 0), "model": j.get("modelVersion") or model}
+    if not text and cand.get("finishReason") in ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT"):
+        return {"answer": "Gemini declined to answer this question.", "chain": [], "related": [], "confidence": "low", "follow_ups": []}, usage
+    return _parse(text), usage
+
+
+async def _ask_ollama(url: str, model: str, question, pack, codebase, history) -> tuple[dict, dict]:
+    import httpx
+
+    body = {"model": model, "stream": False, "format": ANSWER_SCHEMA, "options": {"temperature": 0.2},
+            "messages": [{"role": "system", "content": SYSTEM + JSON_RULE}, *_messages(question, pack, codebase, history)]}
+    try:
+        async with httpx.AsyncClient(timeout=300) as http:
+            r = await http.post(url.rstrip("/") + "/api/chat", json=body)
+    except httpx.HTTPError:
+        raise QAError(502, f"Ollama is not reachable at {url}. Start Ollama, or pick another provider in Admin → Settings.")
+    if r.status_code == 404:
+        raise QAError(502, f"Ollama has no model {model}. Run: ollama pull {model}")
+    if r.status_code >= 400:
+        raise QAError(502, f"Ollama error ({r.status_code}).")
+    j = r.json()
+    usage = {"input_tokens": j.get("prompt_eval_count", 0), "output_tokens": j.get("eval_count", 0), "model": j.get("model") or model}
+    return _parse((j.get("message") or {}).get("content", "")), usage
+
+
+async def ask_claude(client, question: str, pack: str, codebase: str, history: list[dict], *, model: str | None = None, own_key: bool = False) -> tuple[dict, dict]:
+    """One grounded answer from Claude. Returns (parsed answer, usage)."""
+    import anthropic  # imported lazily so the API runs without the package configured
+
+    messages = _messages(question, pack, codebase, history)
     try:
         resp = await client.beta.messages.create(
-            model=MODEL,
+            model=model or MODEL,
             max_tokens=16000,
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
@@ -382,7 +480,11 @@ async def ask_claude(client, question: str, pack: str, codebase: str, history: l
             messages=messages,
         )
     except anthropic.AuthenticationError:
+        if own_key:
+            raise QAError(400, "Your Claude API key was rejected.")
         raise QAError(503, "The Claude API key on the server was rejected. Check ANTHROPIC_API_KEY in backend/.env.")
+    except anthropic.NotFoundError:
+        raise QAError(400, f"Claude has no model called {model or MODEL}. Pick another model.")
     except anthropic.RateLimitError:
         raise QAError(429, "Claude is rate limiting requests right now. Try again in a minute.")
     except anthropic.APIConnectionError:
@@ -394,11 +496,7 @@ async def ask_claude(client, question: str, pack: str, codebase: str, history: l
     if resp.stop_reason == "refusal":
         return {"answer": "Claude declined to answer this question.", "chain": [], "related": [], "confidence": "low", "follow_ups": []}, usage
     text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        data = {"answer": text or "No answer was returned.", "chain": [], "related": [], "confidence": "low", "follow_ups": []}
-    return data, usage
+    return _parse(text), usage
 
 
 class QAError(Exception):
