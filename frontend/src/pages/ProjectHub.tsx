@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyPanel, ErrorBanner, FrameworkBadge, MicroLabel, OriginTag, Pill, ProgressMeter, SystemDot } from "@/components/kb/Bits";
+import { EntryPoints } from "@/components/kb/EntryPoints";
 import { CheckCircle, ProjectChecklist, useChecklist, useTickStep } from "@/components/kb/ProjectChecklist";
 import { StoredProcedures } from "@/components/kb/StoredProcedures";
 import { CodeMap } from "@/components/kb/CodeMap";
@@ -118,6 +119,7 @@ export default function ProjectHub() {
             <TabsList>
               <TabsTrigger value="overview">Overview</TabsTrigger>
               {p.codebase && <TabsTrigger value="code">Code map</TabsTrigger>}
+              {p.codebase && <TabsTrigger value="entries">Entry points</TabsTrigger>}
               <TabsTrigger value="checklist">Checklist</TabsTrigger>
               {p.system === "legacy" && <TabsTrigger value="procedures">Stored procs</TabsTrigger>}
               <TabsTrigger value="architecture">Architecture</TabsTrigger>
@@ -143,6 +145,7 @@ export default function ProjectHub() {
               </div>
             </TabsContent>
             {p.codebase && <TabsContent value="code" className="pt-6"><CodeMap slug={slug} /></TabsContent>}
+            {p.codebase && <TabsContent value="entries" className="pt-6"><EntryPoints slug={slug} /></TabsContent>}
             <TabsContent value="checklist" className="pt-6"><ProjectChecklist slug={slug} /></TabsContent>
             {p.system === "legacy" && <TabsContent value="procedures" className="pt-6"><StoredProcedures slug={slug} /></TabsContent>}
             <TabsContent value="architecture" className="pt-6"><DocGroups docs={p.docs} sections={["architecture", "data", "integration"]} canEdit={canEdit} system={p.system} /></TabsContent>

@@ -385,7 +385,8 @@ public sealed partial class Extractor(CodeModel model, Func<string, string> rel,
     ParamModel Param(ParameterSyntax p, SemanticModel sm)
     {
         var t = p.Type is null ? null : sm.GetTypeInfo(p.Type).Type;
-        return new ParamModel(p.Identifier.Text, p.Type?.ToString() ?? "", t is INamedTypeSymbol nt && nt.TypeKind != TypeKind.Error ? FullName(nt) : null);
+        var attrs = p.AttributeLists.Count > 0 ? Attributes(p.AttributeLists, sm) : null;
+        return new ParamModel(p.Identifier.Text, p.Type?.ToString() ?? "", t is INamedTypeSymbol nt && nt.TypeKind != TypeKind.Error ? FullName(nt) : null, attrs);
     }
 
     static List<AttributeModel> Attributes(SyntaxList<AttributeListSyntax> lists, SemanticModel sm)
@@ -402,7 +403,8 @@ public sealed partial class Extractor(CodeModel model, Func<string, string> rel,
                 _ => null,
             }).Where(s => s is not null).Select(s => s!).ToList();
             var full = sm.GetSymbolInfo(a).Symbol?.ContainingType is { TypeKind: not TypeKind.Error } at ? FullName(at) : null;
-            outList.Add(new AttributeModel(name, args, full));
+            var text = a.ToString();
+            outList.Add(new AttributeModel(name, args, full, text.Length > 300 ? text[..300] : text));
         }
         return outList;
     }

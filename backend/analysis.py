@@ -71,6 +71,9 @@ def run_analysis(files: list[dict], name: str | None = None, model: dict | None 
                 "properties": [{"name": m["name"], "type": m.get("type", "")} for m in t["members"] if m["kind"] == "property"],
             } for t in types],
             "methods_block": methods_block(code, None),
+            "entry_summary": code.get("entry_summary"),
+            "entries": [{k: e.get(k) for k in ("kind", "group", "label", "verbs", "routes", "file", "line", "project", "auth", "csrf", "trigger", "schedule")}
+                        for e in code.get("entries", [])][:1500],
             "views": [{
                 "path": v["path"], "kind": v["kind"], "layout": (v.get("layout_resolved") or v.get("layout") or None),
                 "rendered_by": [r["label"] for r in v.get("rendered_by", [])],

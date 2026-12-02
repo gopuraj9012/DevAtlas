@@ -92,6 +92,18 @@ dotnet build -c Release tools/DevAtlas.Analyzer
 
 Source code never leaves the machine. See `tools/DevAtlas.Analyzer/README.md` for running it by hand and what the model contains.
 
+### Entry points: where does a request come in?
+
+Each imported codebase gets an **Entry points** tab (and a section in the analysis report) listing every way into the system, with the authorization the code puts on it:
+
+- **Web pages:** Web Forms `.aspx` pages and their `[WebMethod]` page methods, MVC actions, Razor Pages handlers, Blazor `@page` components.
+- **HTTP APIs:** Web API and ASP.NET Core API actions, minimal APIs (`MapGet`/`MapPost`/`MapGroup`), `.asmx` web methods, `.ashx` handlers, health checks.
+- **Services:** WCF `[ServiceContract]` operations (with their `.svc` address), SignalR hub methods, gRPC services.
+- **Background:** hosted services, Windows services, Hangfire and Quartz jobs, Azure Functions and WebJobs (trigger and schedule).
+- **Startup and pipeline:** `Main` / top-level programs, Global.asax, Startup, HTTP modules, middleware.
+
+Auth comes from the most specific place the code states it: the method, the class, a base controller, a global filter, `RequireAuthorization` / fallback policy, Razor Pages conventions, or `web.config` `<authorization>` rules. "No auth found" means none of those say anything, which is worth checking but may be intended or handled outside the code. MVC POST actions without `[ValidateAntiForgeryToken]` are flagged too. Codebases imported before this feature need a re-import to show the tab.
+
 ## Ask the codebase
 
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.

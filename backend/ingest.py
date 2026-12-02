@@ -9,7 +9,7 @@ import posixpath
 import re
 from collections import Counter
 
-EXTENSIONS = {".cs", ".csproj", ".sln", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx",
+EXTENSIONS = {".cs", ".csproj", ".sln", ".slnx", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx", ".svc",
               ".sql", ".md", ".xml", ".vb", ".vbproj", ".props", ".targets", ".js"}
 # Third-party scripts carry no information about this codebase
 VENDOR_JS = re.compile(r"(\.min\.js$|^(jquery|bootstrap|modernizr|respond|knockout|angular|react|vue|popper|moment|lodash|underscore|select2|datatables|kendo|globalize|_references|microsoft|webforms|webuivalidation|gridview|menustandards|smartnav|focus|treeview|detailsview)[\w.-]*\.js$)", re.I)

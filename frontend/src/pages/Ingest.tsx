@@ -145,7 +145,7 @@ export default function Ingest() {
         />
       )}
 
-      <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 shadow-soft sm:flex sm:w-fit" role="group" aria-label="Source">
+      <div className="mb-6 flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-card p-1 shadow-soft sm:w-fit" role="group" aria-label="Source">
         {allowed.map(([k, label, Icon]) => (
           <button key={k} type="button" aria-pressed={source === k} onClick={() => setSource(k)}
             className={cn("inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-[13.5px] font-medium transition-colors", source === k ? "bg-accent text-primary shadow-sm" : "text-muted-foreground hover:text-foreground")}>

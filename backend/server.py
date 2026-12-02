@@ -46,6 +46,7 @@ from report import build_pdf  # noqa: E402
 from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, methods_block, to_markdown as code_to_markdown  # noqa: E402
 import roslyn  # noqa: E402
+from entry_points import GROUP_LABEL as ENTRY_GROUP_LABEL, KIND_LABEL as ENTRY_KIND_LABEL, MAX_ENTRIES  # noqa: E402
 from repo_sources import read_tree  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
 from impact import build_graph  # noqa: E402
@@ -181,6 +182,7 @@ async def ensure_indexes(db) -> None:
     await db.code_types.create_index([("codebase", 1), ("id", 1)])
     await db.code_views.create_index([("codebase", 1), ("path", 1)])
     await db.code_meta.create_index("codebase", unique=True)
+    await db.code_entries.create_index([("codebase", 1), ("group", 1)])
     await db.audit.create_index([("at", -1)])
 
 
@@ -1255,12 +1257,16 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
     """Replace the stored map for this codebase. Names, signatures and links only: no method bodies."""
     await db.code_types.delete_many({"codebase": codebase})
     await db.code_views.delete_many({"codebase": codebase})
+    await db.code_entries.delete_many({"codebase": codebase})
+    if code.get("entries"):
+        await db.code_entries.insert_many([{**e, "codebase": codebase} for e in code["entries"]])
     if code["types"]:
         await db.code_types.insert_many([{**t, "codebase": codebase} for t in code["types"]])
     if code["views"]:
         await db.code_views.insert_many([{**v, "codebase": codebase} for v in code["views"]])
     model = code.get("model") or {"engine": code["stats"].get("engine", "tree-sitter")}
     await db.code_meta.update_one({"codebase": codebase}, {"$set": {"codebase": codebase, "name": name, "stats": code["stats"], "model": model,
+                                                                    "entry_summary": code.get("entry_summary"),
                                                                     "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
 
 
@@ -1429,6 +1435,15 @@ async def code_overview(slug: str):
     return {"codebase": meta["codebase"], "name": meta["name"], "stats": meta["stats"], "generated_at": iso(meta["generated_at"]),
             "generated_by": meta.get("generated_by"), "types": types, "views": views, "engine": meta["stats"].get("engine", model.get("engine", "tree-sitter")),
             "model": {k: model.get(k) for k in ("engine", "tool", "warnings", "projects", "di", "entry_points") if model.get(k) is not None}}
+
+
+@api_router.get("/projects/{slug}/code/entries")
+async def code_entries(slug: str):
+    """Every way into the system, with the auth that guards it. Codebases mapped before this existed get it on re-import."""
+    _, meta = await _codebase_for(slug)
+    entries = await get_db().code_entries.find({"codebase": meta["codebase"]}, {"_id": 0, "codebase": 0}).to_list(MAX_ENTRIES)
+    return {"codebase": meta["codebase"], "name": meta["name"], "engine": meta["stats"].get("engine", "tree-sitter"), "generated_at": iso(meta["generated_at"]),
+            "summary": meta.get("entry_summary"), "entries": entries, "labels": {"groups": ENTRY_GROUP_LABEL, "kinds": ENTRY_KIND_LABEL}}
 
 
 @api_router.get("/projects/{slug}/code/type")

@@ -354,8 +354,19 @@ export interface AnalysisResult {
     classes: { id: string; name: string; kind: string; layer: string; namespace: string; file: string; bases: string[]; dependencies: string[]; used_by: string[]; methods: number; properties: { name: string; type: string }[] }[];
     methods_block: MethodsBlock;
     views: { path: string; kind: string; layout: string | null; rendered_by: string[]; links: { kind: string; what: string; targets: string[]; line: number }[]; events: { control: string; event: string; handler: string }[] }[];
+    entry_summary?: EntrySummary | null; entries?: EntryPointItem[];
   };
 }
+export interface EntryAuth { status: string; roles: string[]; policies: string[]; schemes?: string[]; source: string; detail: string }
+export interface EntryPointItem {
+  id?: string; kind: string; group: string; label: string; verbs: string[]; routes: string[]; handler?: string | null; type?: string | null; view?: string | null;
+  file?: string | null; line?: number | null; project?: string | null; auth?: EntryAuth | null; csrf?: boolean | null; trigger?: string; schedule?: string; notes?: string[];
+}
+export interface EntrySummary {
+  total: number; groups: Record<string, number>; kinds: Record<string, number>; auth: Record<string, number>; open_network: number; unprotected_posts: number;
+  globals: (EntryAuth & { scope: string })[]; notes: string[]; truncated: boolean;
+}
+export interface EntryInventory { codebase: string; name: string; engine: string; generated_at: string; summary: EntrySummary | null; entries: EntryPointItem[] }
 export interface AnalysisEnvelope {
   analysis_id: string; expires_in: number; saved: false; can_save: boolean; target: string | null;
   source: IngestResult["source"] | { kind: string; name?: string } | null; result: AnalysisResult;

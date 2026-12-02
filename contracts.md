@@ -270,3 +270,12 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - `POST /api/analyze/local` and `POST /api/ingest/local` (maintainer/owner) `{path, restore?: false, project?}`. `path` is a `.sln`, `.slnx`, `.csproj` or folder on the API machine inside `LOCAL_IMPORT_ROOTS`. 403 when local import is off or the path is outside the roots; 404 when it doesn't exist; 503 when the analyzer isn't built; 502 when the analysis fails. Same envelopes as the other analyse/ingest calls; saving an analysis reuses its compiler model.
 - `GET /api/projects/{slug}/code` adds `engine` and `model: {engine, tool, warnings[], projects[], di[], entry_points[]}` (see `tools/DevAtlas.Analyzer/README.md`).
 - Roslyn-mapped types add `project`, `symbol`, `all_bases`, `registered_as[{service, lifetime, container, file, line}]` and `registrations[{implementation, lifetime, container, factory, file, line}]`; members add `symbol`, `implements`, `overrides`, `file`; calls into framework or package code add `api` (`Type.Method`) and `api_type`.
+
+## Entry-point inventory
+
+- Every import and analysis builds it. `code.stats.entry_points` (count) and `code.stats.entry_points_open` (HTTP entry points with no auth found).
+- `GET /api/projects/{slug}/code/entries` (signed in) → `{codebase, name, engine, generated_at, summary, entries[], labels: {groups, kinds}}`. `summary` is null for code maps made before this feature (re-import to fill it).
+- Entry: `{id, kind, group: web_ui|http_api|service|background|startup, label, verbs[], routes[], handler (member id)|null, type|null, view|null, file, line, project, auth, csrf?, trigger?, schedule?, notes?, contract?}`.
+- `auth`: `{status: open|anonymous|authenticated|roles|policy|custom|key, roles[], policies[], schemes?[], source, detail}`; `null` for startup/pipeline entries and non-HTTP jobs. `csrf` is set only for MVC actions with explicit POST/PUT/DELETE/PATCH verbs.
+- `summary`: `{total, groups, kinds, auth (counts over network-reachable kinds), open_network, unprotected_posts, globals[{scope, ...auth}], notes[], truncated}`. At most 5000 entries.
+- Analyse envelopes add `result.code.entry_summary` and `result.code.entries` (first 1500).

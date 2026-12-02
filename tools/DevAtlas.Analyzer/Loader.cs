@@ -124,7 +124,7 @@ public sealed class Loader(string input, bool sourceOnly, int maxFiles, Action<s
         foreach (var project in ws.CurrentSolution.Projects.Where(p => p.Language == LanguageNames.CSharp))
         {
             if (project.FilePath is null || !seen.Add(project.FilePath)) continue;   // multi-targeted projects appear once per framework
-            var docs = project.Documents.Where(d => d.FilePath is not null && IsOwnSource(d.FilePath)).ToList();
+            var docs = project.Documents.Where(d => d.FilePath is not null && IsOwnSource(d.FilePath) && UnderRoot(d.FilePath)).ToList();   // not files NuGet packages add (e.g. the test SDK Program.cs)
             var onDisk = Find(Path.GetDirectoryName(project.FilePath)!, "*.cs").Count();
             if (docs.Count == 0 && onDisk > 0) continue;   // evaluation failed: leave it to the source-only pass
             var compilation = await project.GetCompilationAsync();
@@ -270,6 +270,7 @@ public sealed class Loader(string input, bool sourceOnly, int maxFiles, Action<s
         return !parts.Any(p => p.Equals("obj", StringComparison.OrdinalIgnoreCase) || p.Equals("bin", StringComparison.OrdinalIgnoreCase));
     }
 
+    bool UnderRoot(string path) => Path.GetFullPath(path).StartsWith(root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     static int Depth(string p) => p.Count(c => c is '\\' or '/');
     static string Shorten(string s) => s.Length > 300 ? s[..300] + "…" : s;
     static bool IsPlatformAssembly(string n) =>

@@ -33,6 +33,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 import tree_sitter_c_sharp as tscs
+from entry_points import build_inventory
 from tree_sitter import Language, Parser
 
 VIEW_EXT = (".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".master", ".asmx", ".ashx")
@@ -116,7 +117,7 @@ def _attributes(node, src: bytes) -> list[dict]:
             name = _t(a.child_by_field_name("name"), src).rsplit(".", 1)[-1]
             name = re.sub(r"Attribute$", "", name)
             arglist = next((c for c in a.named_children if c.type == "attribute_argument_list"), None)
-            attrs.append({"name": name, "args": [s for s in _strings(arglist, src) if s is not None]})
+            attrs.append({"name": name, "args": [s for s in _strings(arglist, src) if s is not None], "text": _t(a, src)[:300]})
     return attrs
 
 
@@ -129,7 +130,11 @@ def _params(plist, src: bytes) -> list[dict]:
     if plist is None:
         return out
     for p in (c for c in plist.named_children if c.type == "parameter"):
-        out.append({"name": _t(p.child_by_field_name("name"), src), "type": _t(p.child_by_field_name("type"), src)})
+        prm = {"name": _t(p.child_by_field_name("name"), src), "type": _t(p.child_by_field_name("type"), src)}
+        pattrs = _attributes(p, src)
+        if pattrs:
+            prm["attributes"] = pattrs
+        out.append(prm)
     return out
 
 
@@ -631,6 +636,10 @@ def _scan_js(js: str, v: dict, offset: int, full: str | None = None) -> None:
 
 # ---------------------------------------------------------------- building the index
 
+def _attr_in(a: dict) -> dict:
+    return {"name": a["name"], "args": a.get("args", []), "text": a.get("text") or ""}
+
+
 def _from_roslyn(model: dict) -> list[dict]:
     """Roslyn code model types -> the same shape parse_cs produces, with calls already resolved by the compiler."""
     out = []
@@ -638,9 +647,10 @@ def _from_roslyn(model: dict) -> list[dict]:
         members = []
         for m in t.get("members", []):
             mm = {k: m.get(k) for k in ("kind", "name", "return_type", "type", "accessors", "line", "end_line", "file", "symbol", "implements", "overrides") if m.get(k) is not None}
-            mm["params"] = [{"name": p["name"], "type": p["type"]} for p in m.get("params", [])]
+            mm["params"] = [{"name": p["name"], "type": p["type"], **({"attributes": [_attr_in(a) for a in p["attributes"]]} if p.get("attributes") else {})}
+                            for p in m.get("params", [])]
             mm["modifiers"] = m.get("modifiers", [])
-            mm["attributes"] = [{"name": a["name"], "args": a.get("args", [])} for a in m.get("attributes", [])]
+            mm["attributes"] = [_attr_in(a) for a in m.get("attributes", [])]
             f = m.get("facts")
             if f is not None:
                 data = list(f.get("data", []))
@@ -657,7 +667,7 @@ def _from_roslyn(model: dict) -> list[dict]:
             "kind": t["kind"], "name": t["name"], "namespace": t.get("namespace", ""), "full_name": t["full_name"], "file": t["file"],
             "files": t.get("files") or [t["file"]], "line": t["line"], "end_line": t.get("end_line", t["line"]), "bases": t.get("bases", []),
             "base_ids": t.get("base_ids", []), "all_bases": t.get("all_bases", []), "symbol": t.get("symbol"), "project": t.get("project"),
-            "attributes": [{"name": a["name"], "args": a.get("args", [])} for a in t.get("attributes", [])], "modifiers": t.get("modifiers", []),
+            "attributes": [_attr_in(a) for a in t.get("attributes", [])], "modifiers": t.get("modifiers", []),
             "usings": t.get("usings", []), "outer": t.get("outer"), "members": members, "fields": dict(t.get("fields") or {}),
             "primary_params": [{"name": p["name"], "type": p["type"]} for p in t.get("primary_params", [])],
         })
@@ -1229,6 +1239,10 @@ def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
         "engine": "roslyn" if roslyn else "tree-sitter",
     }
     out = {"types": out_types, "views": out_views, "stats": stats}
+    inv = build_inventory(out_types, out_views, files, roslyn)
+    out["entries"], out["entry_summary"] = inv["entries"], inv["summary"]
+    stats["entry_points"] = inv["summary"]["total"]
+    stats["entry_points_open"] = inv["summary"]["open_network"]
     if roslyn:
         rs = roslyn.get("stats", {})
         stats["roslyn"] = {k: rs.get(k) for k in ("projects", "projects_msbuild", "projects_source_only", "calls_in_source", "calls_external", "calls_unresolved", "di_registrations", "seconds")}

@@ -77,8 +77,8 @@ public sealed class TypeModel
     public List<MemberModel> Members { get; set; } = new();
 }
 
-public sealed record AttributeModel(string Name, List<string> Args, string? FullName);
-public sealed record ParamModel(string Name, string Type, string? TypeId);
+public sealed record AttributeModel(string Name, List<string> Args, string? FullName, string Text);
+public sealed record ParamModel(string Name, string Type, string? TypeId, List<AttributeModel>? Attributes = null);
 
 public sealed class MemberModel
 {

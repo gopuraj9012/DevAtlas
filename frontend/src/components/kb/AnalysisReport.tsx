@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { EntryTable } from "./EntryPoints";
 import { AlertTriangle, FileText, ShieldAlert } from "lucide-react";
 import type { AnalysisResult } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -77,6 +78,14 @@ export function AnalysisReport({ r, banner, actions }: { r: AnalysisResult; bann
           </table>
         </div>
       </Card>
+
+      {(r.code.entries?.length ?? 0) > 0 && (
+        <Card className="p-5">
+          <h2 className="mb-1 text-base font-bold">Entry points <span className="font-mono text-sm font-normal text-muted-foreground">{r.code.entries!.length}</span></h2>
+          <p className="mb-3 text-[12.5px] text-muted-foreground">Every way into the code: pages, endpoints, services and jobs, with the authorization the code puts on each.</p>
+          <EntryTable entries={r.code.entries!} summary={r.code.entry_summary} compact />
+        </Card>
+      )}
 
       <Card className="p-5">
         <h2 className="mb-3 text-base font-bold">Classes and interfaces <span className="font-mono text-sm font-normal text-muted-foreground">{r.code.classes.length}</span></h2>

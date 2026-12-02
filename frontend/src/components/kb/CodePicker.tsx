@@ -8,7 +8,7 @@ import { MicroLabel } from "./Bits";
 
 export type CodeFile = { path: string; content: string };
 
-const EXT = [".cs", ".csproj", ".sln", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx",
+const EXT = [".cs", ".csproj", ".sln", ".slnx", ".svc", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx",
   ".sql", ".md", ".xml", ".vb", ".vbproj", ".props", ".targets", ".js"];
 const VENDOR_JS = /(\.min\.js$|^(jquery|bootstrap|modernizr|respond|knockout|angular|react|vue|popper|moment|lodash|underscore|select2|datatables|kendo|globalize|_references|microsoft|webforms|webuivalidation|gridview|menustandards|smartnav|focus|treeview|detailsview)[\w.-]*\.js$)/i;
 const VENDOR_DIRS = new Set(["lib", "vendor", "plugins"]);
