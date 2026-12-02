@@ -297,3 +297,14 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - Project: `{name, path, framework, framework_family: framework|modern|standard|multi|unknown, sdk_style, kind, files, lines, score (0-100), band {id: ready|moderate|significant|rewrite|modern, label, meaning}, effort {size: S|M|L|XL|-, label, days, range [low, high]}, blockers, categories[], findings[]}`.
 - Finding: `{id, category, title, severity: blocker|high|medium|low, count, days, todo, evidence[{file, line, text}] (max 10)}`.
 - Summary: `{projects, legacy_projects, modern_projects, score, band, effort|null, blockers, projects_by_band, top_categories [[category, projects]], method {score, bands[], effort, effort_bands[], caveat}}`.
+
+## Migration assistant (phase 0)
+
+All under `/api/migration`, signed in. Writes need a maintainer or owner and are audited (`migration.plan_create|plan_update|plan_delete|item_create|item_update`). When owner setting `migration_assistant` is false, everything except `status` answers 403.
+
+- `GET /status` → `{enabled, target_frameworks: ["net10.0"], ready, issues[], tools {git, dotnet_sdks[], net10_sdk, analyzer}, workspace {path, exists, writable, configured}, local_roots[]}`; engineers get `ready` and tool flags only (no machine paths).
+- `GET /portfolio` → `{codebases[{codebase, name, project, mapped_at, engine, scored, score, band, effort, blockers, projects, legacy_projects, kinds[], plan{id, name, status}|null}], summary{codebases, scored, with_plan, legacy_projects, blockers, effort_days[low, high]}}`.
+- `GET /plans`; `POST /plans {project, name?, target_framework: "net10.0", notes?}` (404 no code map, 409 an open plan exists, 422 other targets); `GET|PATCH|DELETE /plans/{id}` (`PATCH {name?, status: draft|active|paused|done?, notes?}`; delete removes its items, runs and parity results).
+- Plan: `{id, name, project, codebase, target_framework, status, notes, waves[], strategies{}, baseline{score, band, effort, blockers, at}|null, created_at, created_by, updated_at, updated_by, counts{items, done, runs, parity}}`.
+- `GET|POST /plans/{id}/items` (`{title, kind: entry_point|project_prep|project_convert|manual, project?, entry_id?, wave, strategy: in_place|strangler|rebuild|undecided, estimate_days?, owner?, notes?}`); `PATCH /items/{id}` (`status: todo|in_progress|in_review|done|blocked|wont_do`, `actual_days`, `pr_url` (https only), …).
+- `GET /plans/{id}/runs`, `GET /plans/{id}/parity` → lists (empty until phases 2 and 4 write them).

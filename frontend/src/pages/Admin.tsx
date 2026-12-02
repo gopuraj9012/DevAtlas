@@ -225,25 +225,26 @@ function SettingsTab() {
   const [model, setModel] = useState("");
   const [ollamaUrl, setOllamaUrl] = useState("");
   const [userKeys, setUserKeys] = useState(true);
+  const [migration, setMigration] = useState(true);
   const providers = useQuery({ queryKey: ["auth-config"], queryFn: () => api<AuthConfig>("/auth/config"), staleTime: 60_000 });
   useEffect(() => {
     if (!q.data) return;
     setMode(q.data.signup_mode); setDomains(q.data.allowed_domains.join(", ")); setDays(q.data.session_days); setSources(q.data.import_sources);
     setPublicAnalysis(q.data.public_analysis);
     setAiEnabled(q.data.ai_enabled);
-    setProvider(q.data.ai_provider); setModel(q.data.ai_model); setOllamaUrl(q.data.ollama_url); setUserKeys(q.data.allow_user_keys);
+    setProvider(q.data.ai_provider); setModel(q.data.ai_model); setOllamaUrl(q.data.ollama_url); setUserKeys(q.data.allow_user_keys); setMigration(q.data.migration_assistant ?? true);
   }, [q.data]);
   const save = useMutation({
     mutationFn: () => api<AppSettings>("/admin/settings", {
       method: "PUT",
       body: { signup_mode: mode, allowed_domains: domains.split(/[\s,]+/).filter(Boolean), session_days: days, import_sources: sources, public_analysis: publicAnalysis, ai_enabled: aiEnabled,
-        ai_provider: provider, ai_model: model.trim(), ollama_url: ollamaUrl.trim(), allow_user_keys: userKeys },
+        ai_provider: provider, ai_model: model.trim(), ollama_url: ollamaUrl.trim(), allow_user_keys: userKeys, migration_assistant: migration },
     }),
     onSuccess: () => { refresh(); toast.success("Settings saved"); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save settings"),
   });
   const dirty = q.data && (mode !== q.data.signup_mode || domains.split(/[\s,]+/).filter(Boolean).join(",") !== q.data.allowed_domains.join(",") || days !== q.data.session_days || sources.join(",") !== q.data.import_sources.join(",") || publicAnalysis !== q.data.public_analysis || aiEnabled !== q.data.ai_enabled
-    || provider !== q.data.ai_provider || model.trim() !== q.data.ai_model || ollamaUrl.trim() !== q.data.ollama_url || userKeys !== q.data.allow_user_keys);
+    || provider !== q.data.ai_provider || model.trim() !== q.data.ai_model || ollamaUrl.trim() !== q.data.ollama_url || userKeys !== q.data.allow_user_keys || migration !== (q.data.migration_assistant ?? true));
 
   if (q.isLoading) return <ListSkeleton rows={4} />;
   if (q.isError) return <ErrorBanner error={q.error} onRetry={() => q.refetch()} />;
@@ -332,6 +333,17 @@ function SettingsTab() {
           </button>
         )}
         <p className="mt-2 text-[12px] text-muted-foreground">Only names, signatures, file paths, line numbers, table names and doc excerpts are sent, never source code. A person's own key stays in their browser and is never stored on the server. Each question is logged with its provider and token use.</p>
+      </Card>
+      <Card className="p-5">
+        <h2 className="font-semibold">Migration assistant</h2>
+        <button type="button" role="switch" aria-checked={migration} onClick={() => setMigration(!migration)}
+          className={cn("mt-3 inline-flex h-9 items-center gap-2.5 rounded-lg border px-3 text-[13px] font-medium transition-colors", migration ? "border-primary bg-accent text-primary" : "border-border text-muted-foreground hover:bg-secondary")}>
+          <span className={cn("relative h-4 w-7 rounded-full transition-colors", migration ? "bg-primary" : "bg-input")} aria-hidden>
+            <span className={cn("absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all", migration ? "left-3.5" : "left-0.5")} />
+          </span>
+          {migration ? "On: maintainers can create .NET 10 migration plans" : "Off: the Migration assistant page and API are closed"}
+        </button>
+        <p className="mt-2 text-[12px] text-muted-foreground">Plans, work items and their history are kept while it is off. Every change to a plan is recorded in the audit log.</p>
       </Card>
       <Card className="p-5">
         <h2 className="font-semibold">Codebase import sources</h2>

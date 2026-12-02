@@ -6,6 +6,7 @@ import Dashboard from "@/pages/Dashboard";
 import SearchPage from "@/pages/Search";
 import ServiceMap from "@/pages/ServiceMap";
 import CoveragePage from "@/pages/Coverage";
+import MigrationAssistant from "@/pages/MigrationAssistant";
 import Ingest from "@/pages/Ingest";
 import Feedback from "@/pages/Feedback";
 import Team from "@/pages/Team";
@@ -46,6 +47,7 @@ const PROTECTED: [string, ReactNode][] = [
   ["/search", <SearchPage />],
   ["/service-map", <ServiceMap />],
   ["/coverage", <CoveragePage />],
+  ["/migration-assistant", <MigrationAssistant />],
   ["/ingest", <Ingest />],
   ["/feedback", <Feedback />],
   ["/team", <Team />],

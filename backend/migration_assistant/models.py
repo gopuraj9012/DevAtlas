@@ -1,0 +1,63 @@
+"""Records the Migration Assistant keeps. Names and links only: never source code or method bodies.
+
+  migration_plans       one plan per codebase migration (target, waves, strategy per project)
+  migration_items       one work item per entry point or per project preparation step
+  transformation_runs   one run of the runner on a branch (rules applied, AI pages, build and test result)
+  parity_results        one replay of a route against old and new (differences in response and SQL)
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+TARGET_FRAMEWORKS = ["net10.0"]
+PLAN_STATUSES = ["draft", "active", "paused", "done"]
+ITEM_KINDS = ["entry_point", "project_prep", "project_convert", "manual"]
+ITEM_STATUSES = ["todo", "in_progress", "in_review", "done", "blocked", "wont_do"]
+STRATEGIES = ["in_place", "strangler", "rebuild", "undecided"]
+RUN_STATUSES = ["queued", "running", "succeeded", "failed", "cancelled"]
+
+COLLECTIONS = {
+    "migration_plans": [[("codebase", 1)], [("status", 1), ("updated_at", -1)]],
+    "migration_items": [[("plan_id", 1), ("wave", 1), ("status", 1)], [("plan_id", 1), ("entry_id", 1)]],
+    "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
+    "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)]],
+}
+
+
+class PlanIn(BaseModel):
+    project: str = Field(min_length=1, max_length=120, description="slug of a project that has a code map")
+    name: str | None = Field(default=None, max_length=160)
+    target_framework: Literal["net10.0"] = "net10.0"
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class PlanUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    status: Literal["draft", "active", "paused", "done"] | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class ItemIn(BaseModel):
+    title: str = Field(min_length=3, max_length=300)
+    kind: Literal["entry_point", "project_prep", "project_convert", "manual"] = "manual"
+    project: str | None = Field(default=None, max_length=200)
+    entry_id: str | None = Field(default=None, max_length=500)
+    wave: int = Field(default=1, ge=0, le=99)
+    strategy: Literal["in_place", "strangler", "rebuild", "undecided"] = "undecided"
+    estimate_days: float | None = Field(default=None, ge=0, le=1000)
+    owner: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class ItemUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=300)
+    status: Literal["todo", "in_progress", "in_review", "done", "blocked", "wont_do"] | None = None
+    wave: int | None = Field(default=None, ge=0, le=99)
+    strategy: Literal["in_place", "strangler", "rebuild", "undecided"] | None = None
+    estimate_days: float | None = Field(default=None, ge=0, le=1000)
+    actual_days: float | None = Field(default=None, ge=0, le=1000)
+    owner: str | None = Field(default=None, max_length=120)
+    pr_url: str | None = Field(default=None, max_length=500, pattern=r"^https://[^\s]+$")
+    notes: str | None = Field(default=None, max_length=4000)

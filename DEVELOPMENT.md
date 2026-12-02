@@ -319,6 +319,7 @@ GIT_ALLOWED_HOSTS=... # optional: restrict /ingest/git to these hosts
 ANTHROPIC_API_KEY=... # optional: written answers in "Ask the codebase" (provider: anthropic)
 GEMINI_API_KEY=...    # optional: same, provider: gemini (Ollama needs no key)
 LOCAL_IMPORT_ROOTS=... # optional: folders a local .sln may be imported from (";"-separated); empty = off
+MIGRATION_WORKSPACE=... # optional: where migration branches are worked on (default ~/.devatlas/migrations)
 ROSLYN_DISABLED=1     # optional: never run tools/DevAtlas.Analyzer (tests set this)
 
 # frontend/.env

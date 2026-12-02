@@ -46,6 +46,7 @@ from report import build_pdf, build_readiness_pdf  # noqa: E402
 from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, methods_block, to_markdown as code_to_markdown  # noqa: E402
 import roslyn  # noqa: E402
+from migration_assistant.api import Context as MigrationContext, build_router as build_migration_router, ensure_indexes as migration_ensure_indexes  # noqa: E402
 from db_surface import MAX_OBJECTS as DB_MAX_OBJECTS  # noqa: E402
 from entry_points import GROUP_LABEL as ENTRY_GROUP_LABEL, KIND_LABEL as ENTRY_KIND_LABEL, MAX_ENTRIES  # noqa: E402
 from repo_sources import read_tree  # noqa: E402
@@ -185,6 +186,7 @@ async def ensure_indexes(db) -> None:
     await db.code_meta.create_index("codebase", unique=True)
     await db.code_entries.create_index([("codebase", 1), ("group", 1)])
     await db.code_db.create_index([("codebase", 1), ("kind", 1)])
+    await migration_ensure_indexes(db)
     await db.audit.create_index([("at", -1)])
 
 
@@ -280,6 +282,7 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "import_sources": list(IMPORT_SOURCES),
     "public_analysis": True,        # quick analysis of small apps without signing in (never saved)
     "ai_enabled": True,             # "Ask the codebase" written answers
+    "migration_assistant": True,    # the Migration Assistant page and /api/migration
     "ai_provider": "anthropic",     # anthropic | gemini | ollama: the server's own provider
     "ai_model": "",                 # blank = the provider's default model
     "ollama_url": "http://127.0.0.1:11434",
@@ -427,6 +430,7 @@ class SettingsIn(BaseModel):
     ai_model: str | None = Field(default=None, max_length=80)
     ollama_url: str | None = Field(default=None, max_length=200)
     allow_user_keys: bool | None = None
+    migration_assistant: bool | None = None
 
 
 class InviteIn(BaseModel):
@@ -2088,6 +2092,9 @@ async def cap_archive_upload(request: Request, call_next):
 app.include_router(public_router)
 app.include_router(api_router)
 app.include_router(admin_router)
+app.include_router(build_migration_router(MigrationContext(
+    get_db=get_db, current_user=current_user, require_maintainer=require_maintainer, audit=audit, get_settings=get_settings,
+    codebase_for=_codebase_for, now=now, iso=iso, local_roots=local_roots, analyzer_ready=roslyn.available)))
 
 
 @app.exception_handler(HTTPException)

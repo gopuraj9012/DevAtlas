@@ -124,6 +124,17 @@ Each imported codebase gets a **.NET 8 readiness** tab (and a section in the ana
 
 Projects already on .NET 5+ show as "Already modern". Re-import a codebase to fill the tab.
 
+### Migration assistant (phase 0 of 6)
+
+**Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
+
+- **This machine:** whether the migration runner can work here: allowed source folders (`LOCAL_IMPORT_ROOTS`), a writable workspace for branches (`MIGRATION_WORKSPACE`, default `~/.devatlas/migrations`), git, the .NET 10 SDK and the Roslyn analyzer. Read-only.
+- **Portfolio:** every mapped codebase with its readiness score, effort range, blockers and app kinds, and a **Create plan** button (maintainers and owners).
+- **Plans and work items:** one open plan per codebase with a baseline (score, effort, blockers at creation), and work items by wave with status and estimates. Every change is in the audit log.
+- Owners can switch it off in **Admin → Settings**.
+
+The full plan (waves, preparation fixes, conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
+
 ## Ask the codebase
 
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.

@@ -22,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-type ApiOptions = { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> };
+type ApiOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> };
 
 function describe(detail: unknown, status: number): string {
   if (typeof detail === "string") return detail;
@@ -401,12 +401,32 @@ export interface MigrationSummary {
   method: { score: string; bands: { from: number; id: string; label: string; meaning: string }[]; effort: string; effort_bands: { size: string; label: string; max_days: number | null }[]; caveat: string };
 }
 export interface MigrationReport { codebase: string; name: string; generated_at: string; projects: MigrationProject[]; summary: MigrationSummary | null }
+export interface MigrationStatus {
+  enabled: boolean; target_frameworks: string[]; ready: boolean; issues: string[];
+  tools: { git: string | null | boolean; dotnet_sdks?: string[] | boolean; net10_sdk: boolean; analyzer: boolean };
+  workspace?: { path: string; exists: boolean; writable: boolean; configured: boolean }; local_roots?: string[];
+}
+export interface MigrationPlan {
+  id: string; name: string; project: string; codebase: string; target_framework: string; status: "draft" | "active" | "paused" | "done"; notes?: string | null;
+  waves: unknown[]; strategies: Record<string, string>; baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
+  created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number };
+}
+export interface MigrationItem {
+  id: string; plan_id: string; title: string; kind: "entry_point" | "project_prep" | "project_convert" | "manual"; project?: string | null; entry_id?: string | null;
+  wave: number; strategy: "in_place" | "strangler" | "rebuild" | "undecided"; estimate_days?: number | null; actual_days?: number | null; owner?: string | null;
+  status: "todo" | "in_progress" | "in_review" | "done" | "blocked" | "wont_do"; pr_url?: string | null; notes?: string | null; created_at: string | null; updated_at: string | null;
+}
+export interface MigrationPortfolio {
+  codebases: { codebase: string; name: string | null; project: string | null; mapped_at: string | null; engine: string; scored: boolean; score: number | null; band: MigrationBand | null;
+    effort: MigrationEffort | null; blockers: number | null; projects: number | null; legacy_projects: number | null; kinds: string[]; plan: { id: string; name: string; status: string } | null }[];
+  summary: { codebases: number; scored: number; with_plan: number; legacy_projects: number; blockers: number; effort_days: [number, number] };
+}
 export interface EntryInventory { codebase: string; name: string; engine: string; generated_at: string; summary: EntrySummary | null; entries: EntryPointItem[] }
 export interface AnalysisEnvelope {
   analysis_id: string; expires_in: number; saved: false; can_save: boolean; target: string | null;
   source: IngestResult["source"] | { kind: string; name?: string } | null; result: AnalysisResult;
 }
-export interface AppSettings extends Omit<AuthConfig, "ai" | "ai_user_keys" | "ai_providers"> { ai_enabled: boolean; ai_model: string; ollama_url: string; allow_user_keys: boolean; session_days: number; updated_at: string | null; updated_by: string | null }
+export interface AppSettings extends Omit<AuthConfig, "ai" | "ai_user_keys" | "ai_providers"> { ai_enabled: boolean; ai_model: string; ollama_url: string; allow_user_keys: boolean; migration_assistant: boolean; session_days: number; updated_at: string | null; updated_by: string | null }
 export interface AdminUser extends User { active: boolean; origin: Origin; created_at: string | null; last_login_at: string | null }
 export interface Invite {
   id: string; code: string; email: string | null; role: Role; created_at: string; expires_at: string; created_by: string;
