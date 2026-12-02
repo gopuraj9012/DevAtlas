@@ -9,13 +9,18 @@ import posixpath
 import re
 from collections import Counter
 
-EXTENSIONS = {".cs", ".csproj", ".sln", ".slnx", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx", ".svc",
+EXTENSIONS = {".cs", ".csproj", ".sln", ".slnx", ".sqlproj", ".edmx", ".config", ".json", ".cshtml", ".vbhtml", ".razor", ".aspx", ".ascx", ".asax", ".master", ".asmx", ".ashx", ".svc",
               ".sql", ".md", ".xml", ".vb", ".vbproj", ".props", ".targets", ".js"}
 # Third-party scripts carry no information about this codebase
 VENDOR_JS = re.compile(r"(\.min\.js$|^(jquery|bootstrap|modernizr|respond|knockout|angular|react|vue|popper|moment|lodash|underscore|select2|datatables|kendo|globalize|_references|microsoft|webforms|webuivalidation|gridview|menustandards|smartnav|focus|treeview|detailsview)[\w.-]*\.js$)", re.I)
 VENDOR_DIRS = {"lib", "vendor", "plugins", "wwwroot/lib"}
 SKIP_DIRS = {"bin", "obj", "node_modules", "packages", ".git", ".vs", "dist", "build"}
 MAX_FILE_BYTES = 400 * 1024
+MAX_SCHEMA_FILE_BYTES = 3 * 1024 * 1024   # EDMX models and schema scripts are often large
+
+
+def max_file_bytes(path: str) -> int:
+    return MAX_SCHEMA_FILE_BYTES if path.lower().endswith((".edmx", ".sql")) else MAX_FILE_BYTES
 MAX_FILES = 6000
 MAX_CHARS = 14_000_000
 
@@ -116,7 +121,7 @@ def analyze_upload(files: list[dict]) -> dict:
     for f in files:
         if not is_candidate(f["path"]):
             continue
-        if len(f["content"].encode("utf-8", "ignore")) > MAX_FILE_BYTES:
+        if len(f["content"].encode("utf-8", "ignore")) > max_file_bytes(f["path"]):
             truncated = True
             continue
         if len(kept) >= MAX_FILES or chars + len(f["content"]) > MAX_CHARS:

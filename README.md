@@ -104,6 +104,16 @@ Each imported codebase gets an **Entry points** tab (and a section in the analys
 
 Auth comes from the most specific place the code states it: the method, the class, a base controller, a global filter, `RequireAuthorization` / fallback policy, Razor Pages conventions, or `web.config` `<authorization>` rules. "No auth found" means none of those say anything, which is worth checking but may be intended or handled outside the code. MVC POST actions without `[ValidateAntiForgeryToken]` are flagged too. Codebases imported before this feature need a re-import to show the tab.
 
+### Database surface
+
+Each imported codebase gets a **Database** tab (and a section in the analysis report), extracted from the code instead of a hand-written list:
+
+- **Schema:** `.sql` scripts and SQL Server Database Projects (`.sqlproj`): tables with columns, keys and foreign keys, views, procedures and functions with parameters, triggers, table types. EF6 `.edmx` models: store tables, mapped procedures and which context set maps to which table. `DbContext` classes (EF6 and EF Core): `DbSet<T>`, `[Table]`, `ToTable(...)`.
+- **Code:** ADO.NET (`new SqlCommand(...)`, `CommandText`, `CommandType.StoredProcedure`, with constants resolved), Dapper `Query`/`Execute`, `SqlHelper.Execute*`, EF reads and writes, raw SQL (`SqlQuery`, `FromSqlRaw`, `ExecuteSqlRaw`) and EDMX function imports.
+- **Links:** for every table and procedure, which methods read, write or call it, which procedures and views touch the table, and which procedures `EXEC` each other. Filters show procedures with no callers and objects the code uses but no script defines.
+
+Projects that have a code map show **Database** in place of the old hand-written **Stored procs** tab (that list stays only for seeded demo projects without code). Re-import a codebase to fill it.
+
 ## Ask the codebase
 
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.

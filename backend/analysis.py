@@ -72,6 +72,10 @@ def run_analysis(files: list[dict], name: str | None = None, model: dict | None 
             } for t in types],
             "methods_block": methods_block(code, None),
             "entry_summary": code.get("entry_summary"),
+            "db_summary": (code.get("db") or {}).get("summary"),
+            "db_objects": [{k: o.get(k) for k in ("kind", "schema", "name", "database", "file", "line", "sources", "defined", "counts", "parameters", "returns", "reads", "writes", "execs", "columns", "foreign_keys", "entities", "called_by_procedures")}
+                           | {"used_by": o.get("used_by", [])[:20], "via_procedures": o.get("via_procedures", [])[:20]}
+                           for o in (code.get("db") or {}).get("objects", [])][:800],
             "entries": [{k: e.get(k) for k in ("kind", "group", "label", "verbs", "routes", "file", "line", "project", "auth", "csrf", "trigger", "schedule")}
                         for e in code.get("entries", [])][:1500],
             "views": [{

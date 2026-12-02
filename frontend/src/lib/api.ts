@@ -354,7 +354,7 @@ export interface AnalysisResult {
     classes: { id: string; name: string; kind: string; layer: string; namespace: string; file: string; bases: string[]; dependencies: string[]; used_by: string[]; methods: number; properties: { name: string; type: string }[] }[];
     methods_block: MethodsBlock;
     views: { path: string; kind: string; layout: string | null; rendered_by: string[]; links: { kind: string; what: string; targets: string[]; line: number }[]; events: { control: string; event: string; handler: string }[] }[];
-    entry_summary?: EntrySummary | null; entries?: EntryPointItem[];
+    entry_summary?: EntrySummary | null; entries?: EntryPointItem[]; db_summary?: DbSummary | null; db_objects?: DbObject[];
   };
 }
 export interface EntryAuth { status: string; roles: string[]; policies: string[]; schemes?: string[]; source: string; detail: string }
@@ -365,6 +365,24 @@ export interface EntryPointItem {
 export interface EntrySummary {
   total: number; groups: Record<string, number>; kinds: Record<string, number>; auth: Record<string, number>; open_network: number; unprotected_posts: number;
   globals: (EntryAuth & { scope: string })[]; notes: string[]; truncated: boolean;
+}
+export interface DbUsage { member: string; type: string; label: string; layer?: string | null; kind: "read" | "write" | "exec"; via?: string | null; file: string; line?: number | null; project?: string | null }
+export interface DbObject {
+  key?: string; kind: string; schema: string; name: string; database?: string | null; file?: string | null; line?: number | null; sources: string[]; defined: boolean;
+  columns?: { name: string; type: string; nullable?: boolean; pk?: boolean; identity?: boolean }[];
+  foreign_keys?: { columns: string[]; table: string; ref_columns: string[] }[];
+  parameters?: { name: string; type: string; direction: string; readonly?: boolean }[]; returns?: string | null; on_table?: string;
+  reads?: string[]; writes?: string[]; execs?: string[]; used_by?: DbUsage[]; via_procedures?: { name: string; kind: string; access: string }[];
+  called_by_procedures?: string[]; entities?: { entity: string; entity_id?: string | null; context: string; set: string }[];
+  counts?: { code: number; readers: number; writers: number; procedures: number };
+}
+export interface DbSummary {
+  databases: { name: string; source: string; path?: string | null }[]; tables: number; views: number; procedures: number; functions: number; triggers: number;
+  contexts: number; usages: number; procedures_called_from_code: number; procedures_unused: number; called_not_defined: number; tables_written_by_code: number;
+}
+export interface DbSurfaceResponse {
+  codebase: string; name: string; generated_at: string; summary: DbSummary | null; objects: DbObject[];
+  contexts: { id: string; name: string; file: string; line?: number; project?: string | null; sets: { name: string; entity: string; entity_id?: string | null; table: string; how: string }[] }[];
 }
 export interface EntryInventory { codebase: string; name: string; engine: string; generated_at: string; summary: EntrySummary | null; entries: EntryPointItem[] }
 export interface AnalysisEnvelope {

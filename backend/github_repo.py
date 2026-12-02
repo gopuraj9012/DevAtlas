@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ingest import MAX_CHARS, MAX_FILE_BYTES, is_candidate
+from ingest import MAX_CHARS, is_candidate, max_file_bytes
 
 MAX_REPO_FILES = 300
 API = "https://api.github.com"
@@ -92,8 +92,8 @@ async def fetch_repo_files(repo: str, ref: str | None = None, path: str | None =
         candidates = [b for b in blobs if is_candidate(b["path"])]
         skipped = len(blobs) - len(candidates)
         truncated = bool(tree.get("truncated"))
-        too_big = [b for b in candidates if b.get("size", 0) > MAX_FILE_BYTES]
-        candidates = [b for b in candidates if b.get("size", 0) <= MAX_FILE_BYTES]
+        too_big = [b for b in candidates if b.get("size", 0) > max_file_bytes(b["path"])]
+        candidates = [b for b in candidates if b.get("size", 0) <= max_file_bytes(b["path"])]
         if too_big:
             truncated = True
             skipped += len(too_big)

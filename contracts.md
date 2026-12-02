@@ -279,3 +279,12 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - `auth`: `{status: open|anonymous|authenticated|roles|policy|custom|key, roles[], policies[], schemes?[], source, detail}`; `null` for startup/pipeline entries and non-HTTP jobs. `csrf` is set only for MVC actions with explicit POST/PUT/DELETE/PATCH verbs.
 - `summary`: `{total, groups, kinds, auth (counts over network-reachable kinds), open_network, unprotected_posts, globals[{scope, ...auth}], notes[], truncated}`. At most 5000 entries.
 - Analyse envelopes add `result.code.entry_summary` and `result.code.entries` (first 1500).
+
+## Database surface
+
+- Every import and analysis builds it: `code.stats.db_objects`, `code.stats.db_procedures`. Analyse envelopes add `result.code.db_summary` and `result.code.db_objects` (first 800, 20 usages each).
+- `GET /api/projects/{slug}/code/database` (signed in) → `{codebase, name, generated_at, summary, contexts[], objects[]}`; `summary` is null for code maps made before this feature.
+- Object: `{key, kind: table|view|procedure|function|trigger|table_type, schema, name, database, file, line, sources[sql|edmx|ef], defined, columns?[{name, type, nullable, pk?, identity?}], foreign_keys?[{columns, table, ref_columns}], parameters?[{name, type, direction: in|out, readonly?}], returns?, on_table?, reads?[], writes?[], execs?[], used_by[{member, type, label, layer, kind: read|write|exec, via: ado|dapper|sqlhelper|ef|ef-sql|sql|string|edmx, file, line, project}], via_procedures[{name, kind, access}], called_by_procedures?[], entities?[{entity, entity_id, context, set}], counts}`.
+- `summary`: `{databases[{name, source: sqlproj|scripts|edmx|dbcontext, path}], tables, views, procedures, functions, triggers, contexts, usages, procedures_called_from_code, procedures_unused, called_not_defined, tables_written_by_code}`. At most 5000 objects and 400 usages per object.
+- `contexts`: `[{id, name, file, line, project, sets[{name, entity, entity_id, table, how}]}]`.
+- `GET /api/projects/{slug}/procedures` (the hand-written list) is kept for seeded projects without a code map.

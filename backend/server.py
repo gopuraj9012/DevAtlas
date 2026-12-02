@@ -46,6 +46,7 @@ from report import build_pdf  # noqa: E402
 from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, methods_block, to_markdown as code_to_markdown  # noqa: E402
 import roslyn  # noqa: E402
+from db_surface import MAX_OBJECTS as DB_MAX_OBJECTS  # noqa: E402
 from entry_points import GROUP_LABEL as ENTRY_GROUP_LABEL, KIND_LABEL as ENTRY_KIND_LABEL, MAX_ENTRIES  # noqa: E402
 from repo_sources import read_tree  # noqa: E402
 from repo_sources import MAX_ARCHIVE_BYTES, SourceError, fetch_bitbucket_files, fetch_git_files, read_zip  # noqa: E402
@@ -183,6 +184,7 @@ async def ensure_indexes(db) -> None:
     await db.code_views.create_index([("codebase", 1), ("path", 1)])
     await db.code_meta.create_index("codebase", unique=True)
     await db.code_entries.create_index([("codebase", 1), ("group", 1)])
+    await db.code_db.create_index([("codebase", 1), ("kind", 1)])
     await db.audit.create_index([("at", -1)])
 
 
@@ -1258,6 +1260,9 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
     await db.code_types.delete_many({"codebase": codebase})
     await db.code_views.delete_many({"codebase": codebase})
     await db.code_entries.delete_many({"codebase": codebase})
+    await db.code_db.delete_many({"codebase": codebase})
+    if (code.get("db") or {}).get("objects"):
+        await db.code_db.insert_many([{**o, "codebase": codebase} for o in code["db"]["objects"]])
     if code.get("entries"):
         await db.code_entries.insert_many([{**e, "codebase": codebase} for e in code["entries"]])
     if code["types"]:
@@ -1267,6 +1272,8 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
     model = code.get("model") or {"engine": code["stats"].get("engine", "tree-sitter")}
     await db.code_meta.update_one({"codebase": codebase}, {"$set": {"codebase": codebase, "name": name, "stats": code["stats"], "model": model,
                                                                     "entry_summary": code.get("entry_summary"),
+                                                                    "db_summary": (code.get("db") or {}).get("summary"),
+                                                                    "db_contexts": (code.get("db") or {}).get("contexts", [])[:200],
                                                                     "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
 
 
@@ -1444,6 +1451,15 @@ async def code_entries(slug: str):
     entries = await get_db().code_entries.find({"codebase": meta["codebase"]}, {"_id": 0, "codebase": 0}).to_list(MAX_ENTRIES)
     return {"codebase": meta["codebase"], "name": meta["name"], "engine": meta["stats"].get("engine", "tree-sitter"), "generated_at": iso(meta["generated_at"]),
             "summary": meta.get("entry_summary"), "entries": entries, "labels": {"groups": ENTRY_GROUP_LABEL, "kinds": ENTRY_KIND_LABEL}}
+
+
+@api_router.get("/projects/{slug}/code/database")
+async def code_database(slug: str):
+    """Tables, views, procedures and functions found in scripts, EDMX and DbContexts, and the code that reads, writes or calls each."""
+    _, meta = await _codebase_for(slug)
+    objects = await get_db().code_db.find({"codebase": meta["codebase"]}, {"_id": 0, "codebase": 0}).to_list(DB_MAX_OBJECTS)
+    return {"codebase": meta["codebase"], "name": meta["name"], "generated_at": iso(meta["generated_at"]), "summary": meta.get("db_summary"),
+            "contexts": meta.get("db_contexts", []), "objects": objects}
 
 
 @api_router.get("/projects/{slug}/code/type")

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { EntryTable } from "./EntryPoints";
+import { DbObjects } from "./DbSurface";
 import { AlertTriangle, FileText, ShieldAlert } from "lucide-react";
 import type { AnalysisResult } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -78,6 +79,14 @@ export function AnalysisReport({ r, banner, actions }: { r: AnalysisResult; bann
           </table>
         </div>
       </Card>
+
+      {(r.code.db_objects?.length ?? 0) > 0 && (
+        <Card className="p-5">
+          <h2 className="mb-1 text-base font-bold">Database surface <span className="font-mono text-sm font-normal text-muted-foreground">{r.code.db_objects!.length}</span></h2>
+          <p className="mb-3 text-[12.5px] text-muted-foreground">Tables, views, procedures and functions found in scripts, EDMX and DbContexts, and the methods that read, write or call them.</p>
+          <DbObjects objects={r.code.db_objects!} summary={r.code.db_summary} compact />
+        </Card>
+      )}
 
       {(r.code.entries?.length ?? 0) > 0 && (
         <Card className="p-5">

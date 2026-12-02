@@ -33,6 +33,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 import tree_sitter_c_sharp as tscs
+from db_surface import build_db_surface, scan_member_sql
 from entry_points import build_inventory
 from tree_sitter import Language, Parser
 
@@ -1239,6 +1240,11 @@ def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
         "engine": "roslyn" if roslyn else "tree-sitter",
     }
     out = {"types": out_types, "views": out_views, "stats": stats}
+    scan_member_sql(out_types, files)          # ADO.NET / Dapper / SqlHelper procedure calls, read from each method's lines
+    db = build_db_surface(out_types, files)
+    out["db"] = db
+    stats["db_objects"] = len(db["objects"])
+    stats["db_procedures"] = db["summary"]["procedures"]
     inv = build_inventory(out_types, out_views, files, roslyn)
     out["entries"], out["entry_summary"] = inv["entries"], inv["summary"]
     stats["entry_points"] = inv["summary"]["total"]

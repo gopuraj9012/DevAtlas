@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ingest import MAX_CHARS, MAX_FILE_BYTES, MAX_FILES, is_candidate
+from ingest import MAX_CHARS, MAX_FILES, is_candidate, max_file_bytes
 
 MAX_ARCHIVE_BYTES = 25 * 1024 * 1024          # uploaded zip
 MAX_ARCHIVE_ENTRIES = 20_000
@@ -77,7 +77,8 @@ def read_zip(data: bytes, filename: str = "upload.zip") -> tuple[list[dict], dic
             if info.flag_bits & 0x1:
                 skipped += 1  # encrypted entry
                 continue
-            if info.file_size > MAX_FILE_BYTES:
+            limit = max_file_bytes(info.filename)
+            if info.file_size > limit:
                 skipped += 1
                 truncated = True
                 continue
@@ -85,8 +86,8 @@ def read_zip(data: bytes, filename: str = "upload.zip") -> tuple[list[dict], dic
                 truncated = True
                 break
             with zf.open(info) as fh:
-                raw = fh.read(MAX_FILE_BYTES + 1)  # never trust the declared size
-            if len(raw) > MAX_FILE_BYTES:
+                raw = fh.read(limit + 1)  # never trust the declared size
+            if len(raw) > limit:
                 skipped += 1
                 truncated = True
                 continue
@@ -222,7 +223,7 @@ def read_tree(root: Path, folder: str | None = None) -> tuple[list[dict], int, b
             skipped += 1
             continue
         size = p.stat().st_size
-        if size > MAX_FILE_BYTES:
+        if size > max_file_bytes(rel):
             skipped += 1
             truncated = True
             continue
@@ -237,7 +238,7 @@ def read_tree(root: Path, folder: str | None = None) -> tuple[list[dict], int, b
     while folder and parent != root:
         parent = parent.parent
         props = parent / "Directory.Build.props"
-        if props.is_file() and not props.is_symlink() and props.stat().st_size <= MAX_FILE_BYTES:
+        if props.is_file() and not props.is_symlink() and props.stat().st_size <= max_file_bytes(props.name):
             files.append({"path": props.relative_to(root).as_posix(), "content": props.read_text("utf-8", "replace")})
     return files, skipped, truncated
 
