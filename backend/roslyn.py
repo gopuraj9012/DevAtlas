@@ -127,7 +127,7 @@ def code_index_for(files: list[dict], *, use_roslyn: bool = True, model: dict | 
     """The code map for these files: compiler-accurate when the analyzer is available, tree-sitter otherwise.
     The reason for any fallback is kept in stats['engine_note']."""
     note = None
-    if model is None and use_roslyn:
+    if model is None and use_roslyn and any(f["path"].lower().endswith(".cs") for f in files):
         if available():
             try:
                 model = analyze_files(files)

@@ -328,6 +328,16 @@ export interface CodeView {
   events: { control: string; control_type: string; event: string; handler: string; line: number; targets?: string[] }[];
   controls: { src: string; line: number; resolved?: string | null }[]; code_behind_type?: string; route?: string | null;
   rendered_by: { id: string; label: string; kind: string }[]; used_as_layout_by: string[]; used_as_partial_by: { path: string; line: number }[];
+  asp?: ClassicAsp;
+}
+export interface ClassicAsp {
+  language: string; lines: number; site: string; posts: boolean; windows_auth_any: boolean; on_error_resume_next: number;
+  functions: { name: string; kind: string; params: string[]; line: number; end_line: number; calls?: string[] }[];
+  classes: { name: string; line: number }[]; com: { progid: string; var?: string | null; line: number }[];
+  data: { kind: "read" | "write" | "proc"; target: string; via: string; line: number }[];
+  session: { scope: string; key: string; access: "read" | "write"; line: number }[]; request: { source: string; name: string; line: number }[];
+  guards: string[]; guarded_by: { key: string; in: string }[]; dynamic: { call: string; line: number }[]; sql_injection: { line: number; text: string }[];
+  all_includes: string[]; uses_functions: string[];
 }
 export interface CodeSearchHit { type: string | null; member: string | null; view?: string; label: string; layer: string }
 
@@ -367,7 +377,7 @@ export interface EntrySummary {
   total: number; groups: Record<string, number>; kinds: Record<string, number>; auth: Record<string, number>; open_network: number; unprotected_posts: number;
   globals: (EntryAuth & { scope: string })[]; notes: string[]; truncated: boolean;
 }
-export interface DbUsage { member: string; type: string; label: string; layer?: string | null; kind: "read" | "write" | "exec"; via?: string | null; file: string; line?: number | null; project?: string | null }
+export interface DbUsage { member: string | null; type: string | null; view?: string | null; label: string; layer?: string | null; kind: "read" | "write" | "exec"; via?: string | null; file: string; line?: number | null; project?: string | null }
 export interface DbObject {
   key?: string; kind: string; schema: string; name: string; database?: string | null; file?: string | null; line?: number | null; sources: string[]; defined: boolean;
   columns?: { name: string; type: string; nullable?: boolean; pk?: boolean; identity?: boolean }[];

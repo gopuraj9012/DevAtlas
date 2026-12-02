@@ -237,7 +237,7 @@ def _readiness_story(mig: dict, width: float, brief: bool = False) -> list:
                   Paragraph(_list(list(dict.fromkeys(f"{(ev['file'] or '').rsplit('/', 1)[-1]}{(':' + str(ev['line'])) if ev.get('line') else ''}" for ev in f["evidence"])), 3), MONO)]
                  for f in p["findings"]]
         head = Paragraph(_t(f"{p['name']}  -  {p['framework']}  -  score {p['score']} ({p['band']['label']})  -  effort {p['effort']['size']}"), H3)
-        story += [KeepTogether([head, _table(["Severity", "Finding", "Count", "Days", "What to do on .NET 8", "Where"], frows,
+        story += [KeepTogether([head, _table(["Severity", "Finding", "Count", "Days", "What to do on .NET 10", "Where"], frows,
                                              [width * x for x in (0.07, 0.2, 0.05, 0.05, 0.43, 0.2)])])]
     m = sm["method"]
     story += [Spacer(1, 8), KeepTogether([
@@ -255,7 +255,7 @@ def build_readiness_pdf(name: str, mig: dict, generated_at: str | None = None) -
     doc = SimpleDocTemplate(buf, pagesize=pagesize, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=14 * mm, bottomMargin=14 * mm,
                             title=f"{name} - migration readiness", author="DevAtlas")
     width = pagesize[0] - 24 * mm
-    story = [Paragraph(_t(f"{name}: readiness for .NET 8"), H1),
+    story = [Paragraph(_t(f"{name}: readiness for .NET 10"), H1),
              Paragraph(_t(f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} by DevAtlas from the code map"
                           + (f" of {generated_at[:10]}" if generated_at else "") + ". Scores and effort are planning estimates from static analysis."), SMALL),
              Spacer(1, 8)] + _readiness_story(mig, width)

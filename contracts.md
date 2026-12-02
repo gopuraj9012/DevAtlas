@@ -308,3 +308,11 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - Plan: `{id, name, project, codebase, target_framework, status, notes, waves[], strategies{}, baseline{score, band, effort, blockers, at}|null, created_at, created_by, updated_at, updated_by, counts{items, done, runs, parity}}`.
 - `GET|POST /plans/{id}/items` (`{title, kind: entry_point|project_prep|project_convert|manual, project?, entry_id?, wave, strategy: in_place|strangler|rebuild|undecided, estimate_days?, owner?, notes?}`); `PATCH /items/{id}` (`status: todo|in_progress|in_review|done|blocked|wont_do`, `actual_days`, `pr_url` (https only), …).
 - `GET /plans/{id}/runs`, `GET /plans/{id}/parity` → lists (empty until phases 2 and 4 write them).
+
+## Classic ASP
+
+- `.asp`, `.inc` and `.asa` are imported. A classic ASP site with no project file becomes a project (`framework: "Classic ASP"`, `system: "legacy"`).
+- Code map views add kinds `classic_asp`, `asp_include`, `global_asa`; includes are `partials` (with `resolved`), includers are `used_as_partial_by`, links have kinds `asp_href|asp_form|asp_redirect|asp_transfer|asp_execute` with `view_target`. Each carries `asp: {language, lines, site, posts, functions[{name, kind, params, line, end_line, calls[]}], classes[], com[{progid, var, line}], data[{kind: read|write|proc, target, via: "ado", line}], session[{scope: Session|Application, key, access: read|write, line}], request[{source, name, line}], guards[], guarded_by[{key, in}], windows_auth_any, dynamic[{call, line}], sql_injection[{line, text}], on_error_resume_next, all_includes[], uses_functions[]}`.
+- `code.stats.asp_pages`, `code.stats.asp_includes`; entry kind `classic_asp_page` (group `web_ui`, route relative to the site root, auth from the guard: `authenticated` with source `Session("Key") check in <file>`, or Windows authentication, else `open`).
+- Database usages from ASP carry `member: null, type: null, view: <path>, layer: "Classic ASP"`.
+- Readiness projects of kind `Classic ASP site` with findings `asp-pages`, `asp-com`, `asp-ado`, `asp-sql-injection`, `asp-dynamic`, `asp-session`, `asp-on-error`.

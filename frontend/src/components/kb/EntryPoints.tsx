@@ -20,7 +20,7 @@ export const ENTRY_GROUPS: { id: string; label: string; icon: LucideIcon }[] = [
 ];
 export const ENTRY_KINDS: Record<string, string> = {
   webforms_page: "Web Forms page", razor_page: "Razor Page", blazor_page: "Blazor page", mvc_action: "MVC action", webapi_action: "Web API action",
-  minimal_api: "Minimal API", asmx_operation: "ASMX web method", page_method: "Page method", http_handler: "HTTP handler", health_check: "Health check",
+  minimal_api: "Minimal API", classic_asp_page: "Classic ASP page", asmx_operation: "ASMX web method", page_method: "Page method", http_handler: "HTTP handler", health_check: "Health check",
   wcf_operation: "WCF operation", signalr_hub: "SignalR hub", grpc_service: "gRPC", background_service: "Hosted service", hangfire_job: "Hangfire job",
   quartz_job: "Quartz job", azure_function: "Azure Function", windows_service: "Windows service", webjob: "WebJob", program_main: "Program entry",
   global_asax: "Global.asax", startup: "Startup", http_module: "HTTP module", middleware: "Middleware",

@@ -122,7 +122,7 @@ export default function ProjectHub() {
               <TabsTrigger value="overview">Overview</TabsTrigger>
               {p.codebase && <TabsTrigger value="code">Code map</TabsTrigger>}
               {p.codebase && <TabsTrigger value="entries">Entry points</TabsTrigger>}
-              {p.codebase && <TabsTrigger value="readiness">.NET 8 readiness</TabsTrigger>}
+              {p.codebase && <TabsTrigger value="readiness">.NET 10 readiness</TabsTrigger>}
               <TabsTrigger value="checklist">Checklist</TabsTrigger>
               {p.codebase ? <TabsTrigger value="database">Database</TabsTrigger> : p.system === "legacy" && <TabsTrigger value="procedures">Stored procs</TabsTrigger>}
               <TabsTrigger value="architecture">Architecture</TabsTrigger>

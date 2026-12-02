@@ -1,8 +1,8 @@
-"""Migration blockers and readiness: per project, what stands between it and .NET 8, a 0-100 score and an effort band.
+"""Migration blockers and readiness: per project, what stands between it and .NET 10, a 0-100 score and an effort band.
 
 Read from the code at import: project files (target framework, SDK style, packages.config / PackageReference, assembly
 references), C# source (usings and API use), and Web Forms markup. Every finding carries its evidence (file and line) and
-what to do on .NET 8.
+what to do on .NET 10.
 
 The score and effort are deliberately simple and shown with their rules, so they can be explained in a meeting:
   score  = 100 minus a penalty per blocker category (capped per category), never below 0
@@ -43,7 +43,7 @@ SOURCE_RULES = [
     ("wcf-host", "WCF server", "WCF service hosting", "blocker", r"\bnew\s+ServiceHost\s*\(|\bServiceHostFactory\b|\bServiceHostBase\b", 2.0, 10,
      "Host the contracts with CoreWCF, or expose them as gRPC or REST endpoints."),
     ("wcf-client", "WCF client", "WCF client proxies", "low", r"\b(?:ClientBase<|ChannelFactory<)", 0.25, 4,
-     "WCF clients run on .NET 8 with the System.ServiceModel.* packages; regenerate proxies with dotnet-svcutil."),
+     "WCF clients run on .NET 10 with the System.ServiceModel.* packages; regenerate proxies with dotnet-svcutil."),
     ("remoting", "Remoting", ".NET Remoting", "blocker", r"\bSystem\.Runtime\.Remoting\b|\bRemotingConfiguration\b|\bRemotingServices\b|\bChannelServices\b", 3.0, 25,
      "Remoting is gone in .NET Core and later; replace with gRPC, REST or a message queue."),
     ("marshalbyref", "Remoting", "MarshalByRefObject types", "high", r":\s*(?:System\.)?MarshalByRefObject\b", 0.5, 8,
@@ -52,7 +52,7 @@ SOURCE_RULES = [
      2.0, 12, ".NET Core has one AppDomain; use AssemblyLoadContext for isolation or a separate process."),
     ("binaryformatter", "BinaryFormatter", "BinaryFormatter and other unsafe formatters", "high",
      r"\b(?:BinaryFormatter|NetDataContractSerializer|SoapFormatter|LosFormatter|ObjectStateFormatter)\b", 1.0, 15,
-     "Removed in .NET 9 and an error by default in .NET 8; switch to System.Text.Json, DataContractSerializer or protobuf."),
+     "Removed from the runtime in .NET 9, so it is not available on .NET 10; switch to System.Text.Json, DataContractSerializer or protobuf."),
     ("com-plus", "Other Windows-only", "COM+ / Enterprise Services", "blocker", r"\bSystem\.EnterpriseServices\b|:\s*ServicedComponent\b", 3.0, 15,
      "No support on .NET Core; move the transactional component into a normal service."),
     ("workflow", "Other Windows-only", "Windows Workflow Foundation", "blocker", r"\bSystem\.Activities\b|\bSystem\.Workflow\b", 5.0, 30,
@@ -60,7 +60,7 @@ SOURCE_RULES = [
     ("cas", "Other Windows-only", "Code Access Security", "low", r"\bPrincipalPermission\b|\bSecurityPermission\b|\bSecurityAction\.(?:Demand|Assert)\b", 0.1, 3,
      "CAS is not enforced on .NET Core; use ASP.NET Core authorization policies."),
     ("ef6", "Data access", "Entity Framework 6", "medium", r"\busing\s+System\.Data\.Entity\b", 0.3, 10,
-     "EF 6.4+ runs on .NET 8 as a stop-gap; plan the move to EF Core (different APIs for configuration and queries)."),
+     "EF 6.4+ runs on .NET 10 as a stop-gap; plan the move to EF Core (different APIs for configuration and queries)."),
     ("configurationmanager", "Configuration", "ConfigurationManager / web.config settings", "low", r"\bConfigurationManager\s*\.\s*(?:AppSettings|ConnectionStrings)\b", 0.05, 3,
      "Move settings to appsettings.json and IConfiguration/IOptions (or keep System.Configuration.ConfigurationManager short-term)."),
     ("registry", "Other Windows-only", "Windows registry", "low", r"\bMicrosoft\.Win32\.Registry\b|\bRegistry\s*\.\s*(?:LocalMachine|CurrentUser)\b", 0.25, 3,
@@ -77,7 +77,7 @@ PACKAGE_RULES = [
     (r"^Microsoft\.Owin|^Owin$", "medium", 1.5, "Replace OWIN middleware with ASP.NET Core middleware and authentication handlers."),
     (r"^Microsoft\.AspNet\.SignalR", "medium", 2.0, "Move to ASP.NET Core SignalR (new client libraries too)."),
     (r"^Microsoft\.AspNet\.SessionState|^Microsoft\.AspNet\.Providers", "medium", 1.0, "Use ASP.NET Core session and identity providers."),
-    (r"^Microsoft\.Web\.Infrastructure$|^Microsoft\.CodeDom\.Providers\.DotNetCompilerPlatform$|^Microsoft\.Net\.Compilers$", "low", 0.1, "Not needed on .NET 8; remove."),
+    (r"^Microsoft\.Web\.Infrastructure$|^Microsoft\.CodeDom\.Providers\.DotNetCompilerPlatform$|^Microsoft\.Net\.Compilers$", "low", 0.1, "Not needed on .NET 10; remove."),
     (r"^Microsoft\.ApplicationInsights\.Web$", "low", 0.5, "Use Microsoft.ApplicationInsights.AspNetCore."),
     (r"^(?:Autofac\.(?:Mvc5|WebApi2|Integration\.\w+)|Unity\.(?:Mvc|WebApi|AspNet\.WebApi)\w*|Ninject\.(?:Web|MVC)\w*|SimpleInjector\.Integration\.(?:Web|WebApi)\w*)",
      "medium", 1.0, "Use the container's ASP.NET Core integration (or the built-in container)."),
@@ -86,7 +86,7 @@ PACKAGE_RULES = [
     (r"^(?:Telerik\.Web\.UI|AjaxControlToolkit|DevExpress\.Web\b|Infragistics\.Web|ComponentArt|Obout)", "blocker", 10.0,
      "Web Forms control suite; needs a different UI stack (Blazor/MVC components from the vendor or a rebuild)."),
     (r"^(?:Microsoft\.ReportViewer\.WebForms|Microsoft\.ReportViewer\.Common|CrystalDecisions|CrystalReports)", "blocker", 8.0,
-     "No .NET 8 Web Forms viewer; move reports to SSRS/Power BI embedding or a .NET 8 reporting library."),
+     "No Web Forms viewer on .NET 10; move reports to SSRS/Power BI embedding or a .NET 10 reporting library."),
     (r"^WindowsAzure\.Storage$|^Microsoft\.WindowsAzure\.ConfigurationManager$", "medium", 1.0, "Deprecated SDK; move to Azure.Storage.* and IConfiguration."),
 ]
 PACKAGE_GROUP = {"blocker": "Framework-only UI or reporting components", "high": "Framework-only packages to replace",
@@ -152,6 +152,70 @@ def _effort(days: float) -> dict:
         if days <= limit:
             return {"size": size, "label": label, "days": round(days, 1), "range": [low, high]}
     return {"size": "XL", "label": EFFORT_BANDS[-1][2], "days": round(days, 1), "range": [low, high]}
+
+
+def _classic_asp_projects(views: list[dict]) -> list[dict]:
+    """Each classic ASP site is a project to migrate: every page is rebuilt, so readiness starts low by design."""
+    sites: dict[str, list[dict]] = defaultdict(list)
+    for v in views:
+        if v.get("asp"):
+            sites[v["asp"].get("site") or ""].append(v)
+    out = []
+    for site, members in sites.items():
+        pages = [v for v in members if v["kind"] == "classic_asp"]
+        if not pages:
+            continue
+        a = [v["asp"] for v in members]
+        lines = sum(x["lines"] for x in a)
+        ev = lambda items: items[:10]  # noqa: E731
+        findings = []
+
+        def add(fid, category, title, severity, count, days, todo, evidence):
+            findings.append({"id": fid, "category": category, "title": title, "severity": severity, "count": count, "days": round(days, 1), "todo": todo, "evidence": ev(evidence)})
+
+        add("asp-pages", "Classic ASP", "Classic ASP pages to rebuild", "blocker", len(pages), 1.5 * len(pages) + 0.5 * (len(members) - len(pages)),
+            "No upgrade path exists: rebuild each page as a Razor Page (or Blazor), moving include files into shared services and partials.",
+            [{"file": v["path"], "line": 1, "text": v["name"]} for v in pages])
+        com = sorted({c["progid"] for x in a for c in x["com"]}, key=str.lower)
+        own_com = [c for c in com if not re.match(r"^(ADODB|Scripting|MSXML2|Microsoft\.XMLHTTP|CDO|WinHttp)\.", c, re.I)]
+        if own_com:
+            add("asp-com", "Classic ASP", "In-house or third-party COM components", "blocker", len(own_com), 3.0 * len(own_com),
+                "Find the COM component's source or replace it: wrap it behind an interface, port it to .NET, or call it from a Windows-only service.",
+                [{"file": v["path"], "line": c["line"], "text": c["progid"]} for v in members for c in v["asp"]["com"] if c["progid"] in own_com])
+        std_com = [c for c in com if c not in own_com]
+        if std_com:
+            add("asp-ado", "Classic ASP", "ADO, FileSystemObject and other built-in COM objects", "medium", len(std_com), 0.5 * len(std_com),
+                "Replace with .NET equivalents: ADO with Dapper or EF Core, FileSystemObject with System.IO, MSXML with System.Xml or HttpClient.",
+                [{"file": v["path"], "line": c["line"], "text": c["progid"]} for v in members for c in v["asp"]["com"] if c["progid"] in std_com])
+        inj = [(v["path"], s) for v in members for s in v["asp"]["sql_injection"]]
+        if inj:
+            add("asp-sql-injection", "Security", "SQL built from Request values", "high", len(inj), 0.25 * len(inj),
+                "Use parameterised queries in the new code (Dapper or EF Core); fix the worst ones in the old site now.",
+                [{"file": f, "line": s["line"], "text": s["text"]} for f, s in inj])
+        dyn = [(v["path"], d) for v in members for d in v["asp"]["dynamic"]]
+        if dyn:
+            add("asp-dynamic", "Classic ASP", "Execute / Eval of dynamic script", "high", len(dyn), 1.0 * len(dyn),
+                "Dynamic code has no C# equivalent; work out what it runs and write it explicitly.",
+                [{"file": f, "line": d["line"], "text": d["call"]} for f, d in dyn])
+        sess = sorted({s["key"] for x in a for s in x["session"] if s["scope"] == "Session"})
+        if sess:
+            add("asp-session", "Classic ASP", "Session state shared across pages", "medium", len(sess), 0.25 * len(sess),
+                "Share Session between the old and new site while both run (a shared store or a token), then move to ASP.NET Core session or claims.",
+                [{"file": "", "line": None, "text": k} for k in sess])
+        oern = sum(x["on_error_resume_next"] for x in a)
+        if oern:
+            add("asp-on-error", "Classic ASP", "On Error Resume Next", "low", oern, min(5, 0.05 * oern),
+                "Errors are silently ignored today; the new code will surface them, so test the paths that relied on this.", [])
+        findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], -f["days"]))
+        score = _score(findings)
+        days = max(1.0, lines / 4000.0) + 2 + sum(f["days"] for f in findings)
+        out.append({
+            "name": posixpath.basename(site) or "Classic ASP site", "path": site or "/", "framework": "Classic ASP (" + ", ".join(sorted({x["language"] for x in a})) + ")",
+            "framework_family": "framework", "sdk_style": False, "kind": "Classic ASP site", "files": len(members), "lines": lines, "score": score, "band": _band(score),
+            "effort": _effort(days), "blockers": sum(1 for f in findings if f["severity"] == "blocker"), "findings": findings,
+            "categories": sorted({f["category"] for f in findings if f["severity"] in ("blocker", "high")}),
+        })
+    return out
 
 
 def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> dict:
@@ -255,7 +319,7 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
         # System.Web application models
         if p["webforms_pages"]:
             add("webforms", "System.Web", "Web Forms pages", "blocker", p["webforms_pages"] + p["user_controls"], 2.0 * p["webforms_pages"] + 1.0 * p["user_controls"],
-                "Web Forms does not exist on .NET 8; rebuild pages as Razor Pages or Blazor (code-behind logic can often move to services first).",
+                "Web Forms does not exist on .NET 10; rebuild pages as Razor Pages or Blazor (code-behind logic can often move to services first).",
                 [{"file": v["path"], "line": 1, "text": v["name"]} for v in views if v["kind"] in ("webform", "user_control", "master_page") and owner(v["path"]) is p])
         if "System.Web.Mvc" in p["usings"]:
             add("mvc5", "System.Web", "ASP.NET MVC 5 controllers and views", "high", max(1, p["mvc_controllers"]), 0.75 * max(1, p["mvc_controllers"]) + 2,
@@ -310,6 +374,7 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
             "blockers": sum(1 for f in findings if f["severity"] == "blocker"), "findings": findings,
             "categories": sorted({f["category"] for f in findings if f["severity"] in ("blocker", "high")}),
         })
+    out_projects += _classic_asp_projects(views)
     out_projects.sort(key=lambda x: (x["framework_family"] == "modern", x["score"], x["name"].lower()))
 
     legacy = [p for p in out_projects if p["framework_family"] != "modern"]

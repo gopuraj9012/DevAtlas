@@ -25,6 +25,7 @@ GROUPS = {
     "wcf_operation": "service", "signalr_hub": "service", "grpc_service": "service",
     "background_service": "background", "hangfire_job": "background", "quartz_job": "background", "azure_function": "background",
     "windows_service": "background", "webjob": "background",
+    "classic_asp_page": "web_ui",
     "program_main": "startup", "global_asax": "startup", "startup": "startup", "http_module": "startup", "middleware": "startup",
 }
 GROUP_LABEL = {"web_ui": "Web pages", "http_api": "HTTP APIs", "service": "Services (WCF, SignalR, gRPC)", "background": "Background and scheduled",
@@ -32,7 +33,7 @@ GROUP_LABEL = {"web_ui": "Web pages", "http_api": "HTTP APIs", "service": "Servi
 KIND_LABEL = {
     "webforms_page": "Web Forms page", "razor_page": "Razor Page", "blazor_page": "Blazor page", "mvc_action": "MVC action", "webapi_action": "Web API action",
     "minimal_api": "Minimal API", "asmx_operation": "ASMX web method", "page_method": "Page method (AJAX)", "http_handler": "HTTP handler (.ashx)",
-    "health_check": "Health check", "wcf_operation": "WCF operation", "signalr_hub": "SignalR hub method", "grpc_service": "gRPC method",
+    "health_check": "Health check", "classic_asp_page": "Classic ASP page", "wcf_operation": "WCF operation", "signalr_hub": "SignalR hub method", "grpc_service": "gRPC method",
     "background_service": "Hosted service", "hangfire_job": "Hangfire job", "quartz_job": "Quartz job", "azure_function": "Azure Function",
     "windows_service": "Windows service", "webjob": "WebJob", "program_main": "Program entry", "global_asax": "Global.asax",
     "startup": "Startup", "http_module": "HTTP module", "middleware": "Middleware",
@@ -409,6 +410,30 @@ def build_inventory(types: list[dict], views: list[dict], files: list[dict], ros
         a = _auth_from_attrs(attrs, "@attribute", custom_auth) or globals_.get("blazor_page") or globals_.get("fallback") or \
             {"status": "open", "roles": [], "policies": [], "source": "none found", "detail": ""}
         add("blazor_page", posixpath.basename(f["path"]), view=f["path"], file=f["path"], line=1, verbs=["GET"], routes=routes, auth=a, project=project_of(f["path"]))
+
+    # ---- classic ASP: every .asp page is a way in; global.asa starts the application
+    for v in views:
+        a = v.get("asp")
+        if not a:
+            continue
+        site = a.get("site") or ""
+        url = "/" + (v["path"][len(site) + 1:] if site and v["path"].startswith(site + "/") else v["path"])
+        if v["kind"] == "global_asa":
+            add("global_asax", f"{v['name']} (classic ASP)", view=v["path"], file=v["path"], line=1, project=site or None)
+            continue
+        if v["kind"] != "classic_asp":
+            continue
+        if a.get("guarded_by"):
+            g = a["guarded_by"][0]
+            where = "this page" if g["in"] == v["path"] else posixpath.basename(g["in"])
+            auth = {"status": "authenticated", "roles": [], "policies": [], "source": f"Session(\"{g['key']}\") check in {where}",
+                    "detail": "If the Session value is empty the page redirects (login guard)"}
+        elif a.get("windows_auth_any"):
+            auth = {"status": "authenticated", "roles": [], "policies": [], "source": "Windows authentication (AUTH_USER/LOGON_USER)", "detail": "Relies on IIS authentication"}
+        else:
+            auth = {"status": "open", "roles": [], "policies": [], "source": "none found", "detail": "No Session guard or Windows authentication found in the page or its includes"}
+        add("classic_asp_page", v["name"], view=v["path"], file=v["path"], line=1, verbs=["GET", "POST"] if a.get("posts") else ["GET"], routes=[url],
+            auth=auth, project=site or None, notes=[f"{len(a.get('all_includes', []))} include{'s' if len(a.get('all_includes', [])) != 1 else ''}"] if a.get("all_includes") else None)
 
     # ---- Web Forms: pages, page methods, .asmx, .ashx
     app_roots = sorted({posixpath.dirname(f["path"]) for f in files if posixpath.basename(f["path"]).lower() == "web.config" and "/views/" not in f["path"].lower()}

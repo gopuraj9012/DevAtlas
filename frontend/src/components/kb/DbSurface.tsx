@@ -118,7 +118,7 @@ function ObjectCard({ o, slug, byName, onOpen }: { o: DbObject; slug?: string; b
             <MicroLabel className="mb-1.5">Code that uses it {users.length > 0 && <span className="font-normal normal-case text-muted-foreground">({users.length})</span>}</MicroLabel>
             {users.length === 0 ? <p className="text-[12.5px] text-muted-foreground">No direct use found in the C# code{(o.via_procedures?.length ?? 0) > 0 ? "; see the procedures above" : ""}.</p> : (
               <ul className="space-y-1">{users.map((u, i) => {
-                const href = memberLink(slug, u.type, u.member);
+                const href = u.type && u.member ? memberLink(slug, u.type, u.member) : u.view && slug ? `/projects/${slug}?tab=code&view=${encodeURIComponent(u.view)}` : null;
                 return (
                   <li key={i} className="flex flex-wrap items-center gap-2 text-[12.5px]">
                     <Pill tone={ACCESS_TONE[u.kind as keyof typeof ACCESS_TONE] ?? "neutral"}>{u.kind}</Pill>

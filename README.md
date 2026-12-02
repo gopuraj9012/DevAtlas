@@ -114,7 +114,7 @@ Each imported codebase gets a **Database** tab (and a section in the analysis re
 
 Projects that have a code map show **Database** in place of the old hand-written **Stored procs** tab (that list stays only for seeded demo projects without code). Re-import a codebase to fill it.
 
-### .NET 8 readiness
+### .NET 10 readiness
 
 Each imported codebase gets a **.NET 8 readiness** tab (and a section in the analysis report) with a **PDF for management**:
 
@@ -123,6 +123,14 @@ Each imported codebase gets a **.NET 8 readiness** tab (and a section in the ana
 - **How it's calculated** is shown under the results and in the PDF: score = 100 minus capped penalties per blocker category; effort = a size base plus days per finding, as a 0.7x to 1.5x range. They are planning estimates, not quotes.
 
 Projects already on .NET 5+ show as "Already modern". Re-import a codebase to fill the tab.
+
+### Classic ASP sites
+
+Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder with `global.asa`, or the top folder of the `.asp` pages) becomes a project, and each file shows in the Code map with its VBScript Functions and Subs (and what they call), resolved `#include file`/`virtual` graph, COM objects (`Server.CreateObject`), SQL and ADO stored procedures, Session/Application keys, Request fields, links, forms, redirects and transfers, plus risks: SQL built from Request values, dynamic `Execute`/`Eval`, `On Error Resume Next`.
+
+- **Entry points:** every `.asp` page, with its login guard (a `Session(...)` check that redirects, found in the page or any include) or Windows authentication; `global.asa` as start-up.
+- **Database:** tables and procedures each page or include touches.
+- **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
 ### Migration assistant (phase 0 of 6)
 

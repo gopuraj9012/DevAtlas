@@ -302,7 +302,7 @@ def scan_member_sql(types: list[dict], files: list[dict]) -> None:
                     m.setdefault("data_access", []).append(d)
 
 
-def build_db_surface(types: list[dict], files: list[dict]) -> dict:
+def build_db_surface(types: list[dict], files: list[dict], views: list[dict] | None = None) -> dict:
     objects: dict[tuple[str, str], dict] = {}   # (kind-family, key) -> object
 
     def family(kind: str) -> str:
@@ -451,6 +451,25 @@ def build_db_surface(types: list[dict], files: list[dict]) -> dict:
                     obj["used_by"].append({"member": m["id"], "type": t["id"], "label": f"{t['name']}.{m['name']}", "layer": t.get("layer"), "kind": kind,
                                            "via": d.get("via"), "file": m.get("file") or t["file"], "line": d.get("line"), "project": t.get("project")})
                     usages += 1
+
+    # ---- classic ASP pages and includes (ADO from VBScript)
+    for v in views or []:
+        a = v.get("asp")
+        if not a:
+            continue
+        for d in a.get("data", []):
+            kind = "exec" if d["kind"] == "proc" else d["kind"]
+            fam = "routine" if kind == "exec" else "relation"
+            obj = objects.get((fam, _key(d["target"])))
+            if obj is None:
+                if len(objects) >= MAX_OBJECTS:
+                    continue
+                obj = put({"kind": "procedure" if kind == "exec" else "table", "schema": "dbo", "name": _clean(d["target"])[1], "database": None, "file": None,
+                           "line": None, "sources": [], "defined": False})
+            if len(obj["used_by"]) < MAX_USAGES:
+                obj["used_by"].append({"member": None, "type": None, "view": v["path"], "label": v["name"], "layer": "Classic ASP", "kind": kind,
+                                       "via": "ado", "file": v["path"], "line": d.get("line"), "project": a.get("site")})
+                usages += 1
 
     # ---- procedures -> tables, and the reverse
     for o in list(objects.values()):

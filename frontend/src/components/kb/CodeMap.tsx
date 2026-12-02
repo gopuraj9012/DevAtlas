@@ -8,7 +8,7 @@ import {
 import { toast } from "sonner";
 import {
   api, download, ApiError, type CodeCall, type CodeCaller, type CodeLayer, type CodeMember, type CodeOverview, type CodeSearchHit,
-  type CodeModelInfo, type CodeType, type CodeView, type Confidence,
+  type ClassicAsp, type CodeModelInfo, type CodeType, type CodeView, type Confidence,
 } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,45 @@ const UI_LABEL: Record<string, [string, LucideIcon]> = {
   ajax_actionlink: ["Ajax.ActionLink", Zap], tag_helper: ["Tag helper link", Link2], page_link: ["Razor Page link", Link2], href: ["Link", Link2],
   ajax: ["AJAX call", Zap], fetch: ["fetch()", Zap], page_method: ["PageMethods (AJAX)", Zap], event: ["Control event", MousePointerClick],
   lifecycle: ["Page lifecycle", PanelTop], page_handler: ["Razor Page request", Globe], postback: ["Cross-page postback", Send],
+  asp_href: ["Link", Link2], asp_form: ["Form post", Send], asp_redirect: ["Response.Redirect", CornerDownRight], asp_transfer: ["Server.Transfer", CornerDownRight],
+  asp_execute: ["Server.Execute", CornerDownRight],
 };
+
+function AspDetails({ a, go }: { a: ClassicAsp; go: (n: Nav) => void }) {
+  const risks = a.dynamic.length + a.sql_injection.length + (a.on_error_resume_next ? 1 : 0);
+  return (
+    <Card className="grid gap-5 p-5 lg:grid-cols-2 [&>*]:min-w-0">
+      <div className="lg:col-span-2 flex flex-wrap items-center gap-2 text-[13px]">
+        <Pill>{a.language}</Pill><span className="text-muted-foreground">{a.lines} lines</span>
+        {a.guarded_by.length > 0 ? <Pill tone="green">Login guard: Session("{a.guarded_by[0].key}") in {a.guarded_by[0].in.split("/").pop()}</Pill>
+          : a.windows_auth_any ? <Pill tone="green">Windows authentication</Pill> : <Pill tone="amber">No login guard found</Pill>}
+        {a.posts && <Pill>Reads Request.Form</Pill>}
+      </div>
+      <Section title="Functions and Subs" count={a.functions.length} empty="None declared in this file.">
+        {a.functions.map((f) => <Row key={f.name + f.line} meta={`L${f.line}`}><span className="font-mono text-[12.5px]">{f.kind} {f.name}({f.params.join(", ")})</span>{f.calls && f.calls.length > 0 && <div className="text-[12px] text-muted-foreground">calls {f.calls.join(", ")}</div>}</Row>)}
+      </Section>
+      <Section title="COM objects" count={a.com.length} empty="No Server.CreateObject calls.">
+        {a.com.map((c) => <Row key={c.progid} icon={Box} meta={`L${c.line}`}><span className="font-mono text-[12.5px]">{c.progid}</span>{c.var && <span className="text-[12px] text-muted-foreground"> as {c.var}</span>}</Row>)}
+      </Section>
+      <Section title="Database" count={a.data.length} empty="No SQL or stored procedure calls.">
+        {a.data.map((d, i) => <Row key={i} meta={`L${d.line}`}><Pill tone={d.kind === "write" ? "orange" : d.kind === "proc" ? "violet" : "neutral"}>{d.kind === "proc" ? "exec" : d.kind}</Pill> <span className="font-mono text-[12.5px]">{d.target}</span></Row>)}
+      </Section>
+      <Section title="Session, Application and Request" count={a.session.length + a.request.length} empty="No state or request values used.">
+        {a.session.map((s, i) => <Row key={`s${i}`} meta={`L${s.line}`}><span className="font-mono text-[12.5px]">{s.scope}("{s.key}")</span> <span className="text-[12px] text-muted-foreground">{s.access}</span></Row>)}
+        {a.request.map((r, i) => <Row key={`r${i}`} meta={`L${r.line}`}><span className="font-mono text-[12.5px]">Request{r.source !== "Any" ? `.${r.source}` : ""}("{r.name}")</span></Row>)}
+      </Section>
+      {a.uses_functions.length > 0 && <Section title="Uses functions from includes" count={a.uses_functions.length}><p className="font-mono text-[12.5px]">{a.uses_functions.join(", ")}</p></Section>}
+      {a.all_includes.length > 0 && <Section title="All includes (transitive)" count={a.all_includes.length}>{a.all_includes.map((p) => <Row key={p}><ViewRef path={p} go={go} /></Row>)}</Section>}
+      {risks > 0 && (
+        <Section title="Risks" count={risks}>
+          {a.sql_injection.map((s, i) => <Row key={`q${i}`} meta={`L${s.line}`}><span className="text-[12.5px] text-destructive">SQL built from Request values</span> <code className="break-all font-mono text-[11.5px] text-muted-foreground">{s.text}</code></Row>)}
+          {a.dynamic.map((d, i) => <Row key={`d${i}`} meta={`L${d.line}`}><span className="text-[12.5px] text-warning">Dynamic {d.call}</span></Row>)}
+          {a.on_error_resume_next > 0 && <Row><span className="text-[12.5px] text-muted-foreground">On Error Resume Next × {a.on_error_resume_next}</span></Row>}
+        </Section>
+      )}
+    </Card>
+  );
+}
 
 function shortId(id: string): string {
   const head = id.split("(")[0];
@@ -443,6 +481,7 @@ function ViewPanel({ slug, path, typeIds, go }: { slug: string; path: string; ty
           })}
         </Section>
       </Card>
+      {v.asp && <AspDetails a={v.asp} go={go} />}
       {v.events.length > 0 && (
         <Card className="p-5">
           <Section title="Server control events" count={v.events.length}>

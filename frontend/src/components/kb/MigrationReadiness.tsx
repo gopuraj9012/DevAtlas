@@ -58,7 +58,7 @@ function ProjectRow({ p }: { p: MigrationProject }) {
       </button>
       {open && (
         <div className="border-t border-border px-4 py-3">
-          {p.findings.length === 0 ? <p className="text-[13px] text-muted-foreground">Nothing found that blocks .NET 8.</p> : (
+          {p.findings.length === 0 ? <p className="text-[13px] text-muted-foreground">Nothing found that blocks .NET 10.</p> : (
             <ul className="space-y-3">{p.findings.map((f, i) => (
               <li key={i} className="grid gap-1 md:grid-cols-[90px_1fr]">
                 <div><Pill tone={SEV_TONE[f.severity]}>{f.severity}</Pill></div>
@@ -91,7 +91,7 @@ export function ReadinessView({ report, onPdf, compact }: { report: Pick<Migrati
         <div className="flex flex-col gap-5 md:flex-row md:items-center">
           <ScoreRing score={s.score} band={s.band.id} size={compact ? 96 : 116} />
           <div className="grid flex-1 gap-4 sm:grid-cols-3">
-            <div><MicroLabel>Readiness for .NET 8</MicroLabel><div className={cn("mt-1 text-xl font-bold", b.text)}>{s.band.label}</div><p className="text-[12.5px] text-muted-foreground">{s.band.meaning}</p></div>
+            <div><MicroLabel>Readiness for .NET 10</MicroLabel><div className={cn("mt-1 text-xl font-bold", b.text)}>{s.band.label}</div><p className="text-[12.5px] text-muted-foreground">{s.band.meaning}</p></div>
             <div><MicroLabel>Effort</MicroLabel>
               {s.effort ? <><div className="mt-1 text-xl font-bold">{s.effort.size} <span className="text-[15px] font-semibold text-muted-foreground">{s.effort.range[0]}–{s.effort.range[1]} days</span></div>
                 <p className="text-[12.5px] text-muted-foreground">{s.effort.label}, about {Math.round(s.effort.days)} person-days</p></> : <div className="mt-1 text-xl font-bold">None</div>}</div>
@@ -126,7 +126,7 @@ export function MigrationReadiness({ slug }: { slug: string }) {
   const q = useQuery({ queryKey: ["code-migration", slug], queryFn: () => api<MigrationReport>(`/projects/${slug}/code/migration`), retry: false });
   if (q.isLoading) return <div className="space-y-3"><Skeleton className="h-40" /><Skeleton className="h-64" /></div>;
   if (q.isError) {
-    if (q.error instanceof ApiError && q.error.status === 404) return <EmptyPanel icon={Gauge} title="No code map yet" text="Import this project's code to get a .NET 8 readiness score." />;
+    if (q.error instanceof ApiError && q.error.status === 404) return <EmptyPanel icon={Gauge} title="No code map yet" text="Import this project's code to get a .NET 10 readiness score." />;
     return <ErrorBanner error={q.error} onRetry={() => q.refetch()} />;
   }
   const d = q.data!;

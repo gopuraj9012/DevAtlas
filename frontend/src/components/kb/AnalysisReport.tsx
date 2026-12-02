@@ -83,7 +83,7 @@ export function AnalysisReport({ r, banner, actions }: { r: AnalysisResult; bann
 
       {r.code.migration?.summary && (
         <div>
-          <h2 className="mb-2 text-base font-bold">Readiness for .NET 8</h2>
+          <h2 className="mb-2 text-base font-bold">Readiness for .NET 10</h2>
           <ReadinessView report={r.code.migration} compact />
         </div>
       )}

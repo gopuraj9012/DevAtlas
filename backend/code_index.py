@@ -33,6 +33,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 import tree_sitter_c_sharp as tscs
+from classic_asp import as_views as asp_views, scan_classic_asp
 from db_surface import build_db_surface, scan_member_sql
 from entry_points import build_inventory
 from migration import build_readiness
@@ -1226,6 +1227,9 @@ def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
     out_views = []
     for v in parsed_views:
         out_views.append({k: v_ for k, v_ in v.items()})
+    asp = scan_classic_asp(files)              # classic ASP sites: pages, includes, COM, SQL, Session, guards
+    if asp:
+        out_views += asp_views(asp)
     layer_counts = defaultdict(int)
     for t in out_types:
         layer_counts[t["layer"]] += 1
@@ -1241,8 +1245,12 @@ def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
         "engine": "roslyn" if roslyn else "tree-sitter",
     }
     out = {"types": out_types, "views": out_views, "stats": stats}
+    if asp:
+        out["asp"] = {"sites": asp["sites"], "summary": asp["summary"]}
+        stats["asp_pages"] = asp["summary"]["pages"]
+        stats["asp_includes"] = asp["summary"]["includes"]
     scan_member_sql(out_types, files)          # ADO.NET / Dapper / SqlHelper procedure calls, read from each method's lines
-    db = build_db_surface(out_types, files)
+    db = build_db_surface(out_types, files, out_views)
     out["db"] = db
     stats["db_objects"] = len(db["objects"])
     stats["db_procedures"] = db["summary"]["procedures"]
