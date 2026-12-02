@@ -65,7 +65,22 @@ SOURCE_RULES = [
      "Move settings to appsettings.json and IConfiguration/IOptions (or keep System.Configuration.ConfigurationManager short-term)."),
     ("registry", "Other Windows-only", "Windows registry", "low", r"\bMicrosoft\.Win32\.Registry\b|\bRegistry\s*\.\s*(?:LocalMachine|CurrentUser)\b", 0.25, 3,
      "Works on Windows only; move settings to configuration if the app should run on Linux or containers."),
+    ("linq-to-sql", "Data access", "LINQ to SQL", "high", r"\busing\s+System\.Data\.Linq\b|:\s*(?:System\.Data\.Linq\.)?DataContext\b", 1.0, 15,
+     "LINQ to SQL has no .NET 10 version; scaffold an EF Core model from the same database (most LINQ queries carry over) or move hot paths to Dapper."),
+    ("oracle-client", "Data access", "System.Data.OracleClient", "high", r"\busing\s+System\.Data\.OracleClient\b|\bOracleConnection\b", 0.5, 6,
+     "Removed from .NET; switch to Oracle.ManagedDataAccess.Core (same ADO.NET shape)."),
+    ("wse", "WCF server", "Web Services Enhancements (WSE 2/3)", "blocker", r"\bMicrosoft\.Web\.Services[23]\b", 2.0, 10,
+     "WSE has been retired since .NET 3.5; move the WS-Security endpoints to CoreWCF, or put a gateway in front and expose REST."),
+    ("asmx-client", "WCF client", "ASMX web references (SoapHttpClientProtocol)", "medium", r"\bSoapHttpClientProtocol\b", 0.5, 6,
+     "Regenerate the client with dotnet-svcutil (or call the service with HttpClient once it is migrated)."),
+    ("enterprise-library", "Framework-only packages", "Enterprise Library blocks in code", "high", r"\busing\s+Microsoft\.Practices\.EnterpriseLibrary\b", 0.5, 10,
+     "Replace each block: Data with Dapper or EF Core, Logging with ILogger, Caching with IMemoryCache, Validation with DataAnnotations or FluentValidation."),
+    ("thread-abort", "Runtime behaviour", "Thread.Abort / Suspend / Resume", "medium", r"\b(?:Thread\.CurrentThread|\w*[Tt]hread\w*)\s*\.\s*(?:Abort|Suspend|Resume)\s*\(\s*\)", 0.5, 5,
+     "These throw PlatformNotSupportedException on .NET 10; use CancellationToken and cooperative shutdown."),
+    ("typed-dataset", "Data access", "Typed DataSets", "low", r":\s*(?:global::)?System\.Data\.(?:TypedTableBase<|DataSet\b)", 0.2, 4,
+     "Typed DataSets run on .NET 10, but the designer is Windows Forms-only; plan to replace them with plain classes over time."),
 ]
+OLD_FRAMEWORKS = {"net20": "2.0", "net30": "3.0", "net35": "3.5", "net40": "4.0", "net45": "4.5", "net451": "4.5.1", "net452": "4.5.2", "net46": "4.6", "net461": "4.6.1"}
 
 # NuGet packages and assembly references that only work on .NET Framework (name regex, severity, days, what to do)
 PACKAGE_RULES = [
@@ -202,6 +217,16 @@ def _classic_asp_projects(views: list[dict]) -> list[dict]:
             add("asp-session", "Classic ASP", "Session state shared across pages", "medium", len(sess), 0.25 * len(sess),
                 "Share Session between the old and new site while both run (a shared store or a token), then move to ASP.NET Core session or claims.",
                 [{"file": "", "line": None, "text": k} for k in sess])
+        dnav = [(v["path"], d) for v in members for d in v["asp"].get("dynamic_nav", [])]
+        if dnav:
+            add("asp-dynamic-nav", "Classic ASP", "Server.Execute / Transfer to a computed page", "medium", len(dnav), 0.5 * len(dnav),
+                "The target page is built at run time, so the page graph is incomplete here; list the possible targets and route them explicitly.",
+                [{"file": f, "line": d["line"], "text": d["text"]} for f, d in dnav])
+        missing = [(v["path"], i) for v in members for i in v.get("partials", []) if not i.get("resolved")]
+        if missing:
+            add("asp-missing-includes", "Classic ASP", "Include files not found in this import", "medium", len(missing), 0.25 * len(missing),
+                "Import the folders these includes come from (often a shared /inc folder on the server), or the pages cannot be fully assessed.",
+                [{"file": f, "line": i["line"], "text": i["name"]} for f, i in missing])
         oern = sum(x["on_error_resume_next"] for x in a)
         if oern:
             add("asp-on-error", "Classic ASP", "On Error Resume Next", "low", oern, min(5, 0.05 * oern),
@@ -242,6 +267,9 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
         tfv = re.search(r"<TargetFrameworkVersion>\s*v?([\d.]+)\s*</TargetFrameworkVersion>", text)
         raw_tfm = tfm.group(1) if tfm else (None if tfv else inherited_tfm(d))
         tfms = [t.strip() for t in raw_tfm.split(";") if t.strip() and "$(" not in t] if raw_tfm else (["net" + tfv.group(1).replace(".", "")] if tfv else [])
+        assumed_tfm = False
+        if not tfms and not sdk and re.search(r"<Project\b[^>]*xmlns=\"http://schemas\.microsoft\.com/developer/msbuild/2003\"", text):
+            tfms, assumed_tfm = ["net20"], True      # VS 2005 projects have no TargetFrameworkVersion: they target 2.0
         name = re.search(r"<AssemblyName>([^<]+)</AssemblyName>", text)
         out = re.search(r"<OutputType>([^<]+)</OutputType>", text)
         packages = [(m.group(1), m.group(2)) for m in re.finditer(r"<PackageReference\s+Include=\"([^\"]+)\"(?:\s+Version=\"([^\"]*)\")?", text)]
@@ -250,6 +278,7 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
             "name": posixpath.splitext(posixpath.basename(f["path"]))[0] if not name else name.group(1), "path": f["path"], "dir": d,
             "sdk_style": bool(sdk), "project_sdk": sdk.group(1) if sdk else None, "target_frameworks": tfms, "output_type": out.group(1) if out else None,
             "packages": packages, "references": refs, "usings": set(), "files": 0, "lines": 0, "webforms_pages": 0, "user_controls": 0,
+            "assumed_tfm": assumed_tfm, "dbml": [], "ajax_pages": [],
             "svc_files": 0, "wcf_contracts": 0, "mvc_controllers": 0, "api_controllers": 0, "bases_text": "", "hits": defaultdict(list),
             "controller_ev": [],
         }
@@ -287,6 +316,11 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
                         p["hits"][rid].append({"file": f["path"], "line": line, "text": f["content"].split("\n")[line - 1].strip()[:160]})
         elif low.endswith((".aspx", ".master")):
             p["webforms_pages"] += 1
+            if re.search(r"<asp:(?:UpdatePanel|ScriptManager|UpdateProgress|Timer)\b", f["content"], re.I):
+                p["ajax_pages"].append({"file": f["path"], "line": None, "text": "UpdatePanel / ScriptManager"})
+        elif low.endswith(".dbml"):
+            tables = re.findall(r"<Table\s+Name=\"([^\"]+)\"", f["content"])
+            p["dbml"].append({"file": f["path"], "line": None, "text": f"{len(tables)} tables: {', '.join(tables[:6])}"})
         elif low.endswith(".ascx"):
             p["user_controls"] += 1
         elif low.endswith(".svc"):
@@ -358,6 +392,24 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
         if not p["sdk_style"]:
             add("project-format", "Project file", "Old-style .csproj (packages.config, non-SDK)", "low", 1, 1.0,
                 "Convert to an SDK-style project (try-convert or the .NET Upgrade Assistant), moving packages.config to PackageReference.")
+        old = next((OLD_FRAMEWORKS[t.lower()] for t in p["target_frameworks"] if t.lower() in OLD_FRAMEWORKS), None)
+        if old and old < "4":
+            add("clr2", "Old .NET Framework", f".NET Framework {old} (CLR 2)" + (", assumed: the project names no version" if p["assumed_tfm"] else ""), "high", 1,
+                2.0 + p["lines"] / 10000.0,
+                "Hop to .NET Framework 4.8 first, on the same servers: retarget, fix the few breaking changes, ship it. Then follow the 4.8 to .NET 10 path. "
+                "Libraries, NuGet packages and tools for 2.0/3.5 are mostly gone, so skipping the hop makes every later step harder.",
+                [{"file": p["path"], "line": None, "text": f"TargetFramework {p['target_frameworks'][0]}"}])
+        elif old:
+            add("old-4x", "Old .NET Framework", f".NET Framework {old} (out of support)", "low", 1, 0.5,
+                "Retarget to 4.8 before converting: current packages and the migration tooling expect 4.6.2 or later.",
+                [{"file": p["path"], "line": None, "text": f"TargetFramework {p['target_frameworks'][0]}"}])
+        if p["dbml"] and not any(f["id"] == "linq-to-sql" for f in findings):
+            add("linq-to-sql", "Data access", "LINQ to SQL", "high", len(p["dbml"]), min(15, 2.0 * len(p["dbml"])), rules["linq-to-sql"][7], p["dbml"])
+        elif p["dbml"]:
+            next(f for f in findings if f["id"] == "linq-to-sql")["evidence"] = (p["dbml"] + next(f for f in findings if f["id"] == "linq-to-sql")["evidence"])[:10]
+        if p["ajax_pages"]:
+            add("aspnet-ajax", "System.Web", "ASP.NET AJAX (UpdatePanel, ScriptManager)", "medium", len(p["ajax_pages"]), min(10, 0.5 * len(p["ajax_pages"])),
+                "Partial-page updates move to fetch/HTMX calls against Razor Pages handlers, or to Blazor components.", p["ajax_pages"])
 
         if family in ("modern",):
             # already there: report what's left (e.g. BinaryFormatter) without pretending it's a migration

@@ -34,6 +34,7 @@ REQUEST_RX = re.compile(r"\bRequest(?:\.(Form|QueryString|Cookies))?[ \t]*\([ \t
 REDIRECT_RX = re.compile(r"\b(Response\.Redirect|Server\.Transfer|Server\.Execute)[ \t]*\(?[ \t]*\"([^\"]+)\"", re.I)
 HREF_RX = re.compile(r"<(a|form|frame|iframe)\b[^>]*?\b(href|action|src)\s*=\s*\"([^\"<>]+?\.asp)(?:\?[^\"]*)?\"([^>]*)>", re.I)
 DYNAMIC_RX = re.compile(r"(?<![.\w])(Execute|ExecuteGlobal|Eval)[ \t]*[\( ]", re.I)
+DYN_NAV_RX = re.compile(r"\bServer\.(Execute|Transfer)[ \t]*\(?[ \t]*(?=[A-Za-z_])", re.I)
 ON_ERROR_RX = re.compile(r"\bOn[ \t]+Error[ \t]+Resume[ \t]+Next\b", re.I)
 SQL_START_RX = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|EXEC|MERGE)\b", re.I)
 GUARD_RX = re.compile(r"\bIf\b[^\n]*?\bSession[ \t]*\([ \t]*\"(\w+)\"[ \t]*\)[^\n]*?\bThen\b(?:[^\n]*|(?:[ \t]*\n[^\n]*){1,2}?)\bResponse\.Redirect\b", re.I)
@@ -155,6 +156,8 @@ def parse_asp(path: str, text: str) -> dict:
     out["guards"] = sorted({m.group(1) for m in GUARD_RX.finditer(code)})
     out["windows_auth"] = bool(WINAUTH_RX.search(code))
     out["dynamic"] = [{"call": m.group(1), "line": _line(code, m.start())} for m in DYNAMIC_RX.finditer(code)][:20]
+    out["dynamic_nav"] = [{"call": m.group(1), "line": _line(code, m.start()), "text": code.split("\n")[_line(code, m.start()) - 1].strip()[:160]}
+                          for m in DYN_NAV_RX.finditer(code)][:20]
     out["on_error_resume_next"] = len(ON_ERROR_RX.findall(code))
     # which of this file's own functions call which (names resolved across includes later)
     out["_words"] = {f["name"]: set(re.findall(r"\b(\w+)\b", "\n".join(code.split("\n")[f["line"]:f["end_line"]]))) for f in out["functions"]}
@@ -278,6 +281,6 @@ def as_views(model: dict) -> list[dict]:
             "links": [{"kind": f"asp_{ln['kind']}", "url": ln["url"], "line": ln["line"], "targets": [], **({"view_target": ln["view_target"]} if ln.get("view_target") else {})}
                       for ln in p["links"]][:300],
             "asp": {k: p[k] for k in ("language", "lines", "functions", "classes", "com", "data", "session", "request", "guards", "guarded_by", "windows_auth_any",
-                                      "dynamic", "sql_injection", "on_error_resume_next", "all_includes", "uses_functions", "site", "posts")},
+                                      "dynamic", "dynamic_nav", "sql_injection", "on_error_resume_next", "all_includes", "uses_functions", "site", "posts")},
         })
     return out

@@ -122,6 +122,8 @@ Each imported codebase gets a **.NET 8 readiness** tab (and a section in the ana
 - **Blockers with evidence:** System.Web (Web Forms pages, MVC 5, Web API 2, `HttpContext.Current`, session, modules and handlers, Global.asax, OWIN), WCF server hosting, .NET Remoting, AppDomain creation, BinaryFormatter and other unsafe formatters, Framework-only NuGet packages and control suites, plus COM+, Workflow Foundation, EF6, ConfigurationManager, registry and old-style project files. Each says what to do on .NET 8 and where it was found (file and line).
 - **How it's calculated** is shown under the results and in the PDF: score = 100 minus capped penalties per blocker category; effort = a size base plus days per finding, as a 0.7x to 1.5x range. They are planning estimates, not quotes.
 
+Older code gets its own rules: **.NET Framework 2.0/3.0/3.5** projects (including VS 2005 projects that name no version) are flagged to hop to 4.8 first, 4.0 to 4.6.1 to retarget, plus **LINQ to SQL** (`.dbml`, `DataContext`), `System.Data.OracleClient`, **WSE 2/3**, ASMX web references, Enterprise Library in code, **ASP.NET AJAX** (UpdatePanel/ScriptManager), `Thread.Abort`, typed DataSets, and for classic ASP computed `Server.Transfer`/`Execute` targets and include files missing from the import.
+
 Projects already on .NET 5+ show as "Already modern". Re-import a codebase to fill the tab.
 
 ### Classic ASP sites
