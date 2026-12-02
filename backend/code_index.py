@@ -35,6 +35,7 @@ from functools import lru_cache
 import tree_sitter_c_sharp as tscs
 from classic_asp import as_views as asp_views, scan_classic_asp
 from db_surface import build_db_surface, scan_member_sql
+from dependency_graph import build_dependency_graph
 from entry_points import build_inventory
 from migration import build_readiness
 from tree_sitter import Language, Parser
@@ -1256,6 +1257,8 @@ def build_code_index(files: list[dict], roslyn: dict | None = None) -> dict:
     stats["db_procedures"] = db["summary"]["procedures"]
     out["migration"] = build_readiness(out_types, out_views, files)
     stats["readiness_score"] = out["migration"]["summary"]["score"]
+    out["deps"] = build_dependency_graph(files, out["migration"]["projects"])
+    stats["dependency_layers"] = out["deps"]["summary"]["layers"]
     inv = build_inventory(out_types, out_views, files, roslyn)
     out["entries"], out["entry_summary"] = inv["entries"], inv["summary"]
     stats["entry_points"] = inv["summary"]["total"]

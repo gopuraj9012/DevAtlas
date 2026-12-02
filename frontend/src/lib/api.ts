@@ -366,6 +366,7 @@ export interface AnalysisResult {
     views: { path: string; kind: string; layout: string | null; rendered_by: string[]; links: { kind: string; what: string; targets: string[]; line: number }[]; events: { control: string; event: string; handler: string }[] }[];
     entry_summary?: EntrySummary | null; entries?: EntryPointItem[]; db_summary?: DbSummary | null; db_objects?: DbObject[];
     migration?: { projects: MigrationProject[]; summary: MigrationSummary | null } | null;
+    deps?: DependencyGraphData | null;
   };
 }
 export interface EntryAuth { status: string; roles: string[]; policies: string[]; schemes?: string[]; source: string; detail: string }
@@ -430,6 +431,17 @@ export interface MigrationPortfolio {
   codebases: { codebase: string; name: string | null; project: string | null; mapped_at: string | null; engine: string; scored: boolean; score: number | null; band: MigrationBand | null;
     effort: MigrationEffort | null; blockers: number | null; projects: number | null; legacy_projects: number | null; kinds: string[]; plan: { id: string; name: string; status: string } | null }[];
   summary: { codebases: number; scored: number; with_plan: number; legacy_projects: number; blockers: number; effort_days: [number, number] };
+}
+export interface DepNode {
+  id: string; name: string; kind?: string | null; framework?: string | null; family?: string | null; score?: number | null; band?: string | null;
+  effort?: MigrationEffort | null; lines?: number | null; solutions: string[]; layer: number; depends_on: string[]; used_by: string[];
+  dependents_total: number; in_cycle: boolean; shared: boolean; blocked_by: string[];
+}
+export interface DepEdge { from: string; to: string; type: "project" | "assembly"; evidence: string; cross_framework: boolean; in_cycle: boolean }
+export interface DependencyGraphData {
+  nodes: DepNode[]; edges: DepEdge[]; order: { layer: number; projects: string[] }[];
+  summary: { projects: number; references: number; layers: number; cycles: { projects: string[] }[]; shared_libraries: number; dll_references: number;
+    cross_framework: number; apps: number; isolated: number; most_depended_on: { id: string; name: string; dependents: number }[] } | null;
 }
 export interface EntryInventory { codebase: string; name: string; engine: string; generated_at: string; summary: EntrySummary | null; entries: EntryPointItem[] }
 export interface AnalysisEnvelope {

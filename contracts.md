@@ -316,3 +316,10 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - `code.stats.asp_pages`, `code.stats.asp_includes`; entry kind `classic_asp_page` (group `web_ui`, route relative to the site root, auth from the guard: `authenticated` with source `Session("Key") check in <file>`, or Windows authentication, else `open`).
 - Database usages from ASP carry `member: null, type: null, view: <path>, layer: "Classic ASP"`.
 - Readiness projects of kind `Classic ASP site` with findings `asp-pages`, `asp-com`, `asp-ado`, `asp-sql-injection`, `asp-dynamic`, `asp-session`, `asp-on-error`.
+
+## Dependency graph
+
+- `GET /api/projects/{slug}/code/dependencies` (signed in) → `{codebase, name, generated_at, nodes[], edges[], order[{layer, projects[]}], summary}`; `summary` null before a re-import.
+- Node: `{id (project path, or "asp:<site>"), name, kind, framework, family, score, band, effort, lines, solutions[], layer, depends_on[], used_by[], dependents_total, in_cycle, shared, blocked_by[]}`.
+- Edge: `{from, to, type: project|assembly, evidence, cross_framework, in_cycle}` (from depends on to).
+- Summary: `{projects, references, layers, cycles[{projects[]}], shared_libraries, dll_references, cross_framework, apps, isolated, most_depended_on[{id, name, dependents}]}`. Analyse envelopes add `result.code.deps`; `code.stats.dependency_layers`.

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronDown, Download, Gauge, Info } from "lucide-react";
-import { api, ApiError, download, type MigrationProject, type MigrationReport } from "@/lib/api";
+import { api, ApiError, download, type DependencyGraphData, type MigrationProject, type MigrationReport } from "@/lib/api";
+import { DependencyGraph } from "./DependencyGraph";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -82,7 +83,7 @@ function ProjectRow({ p }: { p: MigrationProject }) {
 }
 
 /** Score, effort and per-project blockers. Used by the project tab and the analysis report. */
-export function ReadinessView({ report, onPdf, compact }: { report: Pick<MigrationReport, "projects" | "summary">; onPdf?: () => void; compact?: boolean }) {
+export function ReadinessView({ report, onPdf, compact, deps }: { report: Pick<MigrationReport, "projects" | "summary">; onPdf?: () => void; compact?: boolean; deps?: DependencyGraphData | null }) {
   const s = report.summary!;
   const b = BAND_STYLE[s.band.id] ?? BAND_STYLE.moderate;
   return (
@@ -108,6 +109,7 @@ export function ReadinessView({ report, onPdf, compact }: { report: Pick<Migrati
         )}
       </Card>
       <div className="space-y-2">{report.projects.map((p) => <ProjectRow key={p.path} p={p} />)}</div>
+      {deps?.summary && deps.nodes.length > 1 && <DependencyGraph g={deps} />}
       <details className="rounded-xl border border-border px-4 py-3 text-[12.5px]">
         <summary className="flex cursor-pointer items-center gap-1.5 font-medium"><Info className="h-3.5 w-3.5" aria-hidden />How the score and effort are calculated</summary>
         <div className="mt-2 space-y-1.5 text-muted-foreground">
@@ -124,6 +126,7 @@ export function ReadinessView({ report, onPdf, compact }: { report: Pick<Migrati
 
 export function MigrationReadiness({ slug }: { slug: string }) {
   const q = useQuery({ queryKey: ["code-migration", slug], queryFn: () => api<MigrationReport>(`/projects/${slug}/code/migration`), retry: false });
+  const deps = useQuery({ queryKey: ["code-deps", slug], queryFn: () => api<DependencyGraphData>(`/projects/${slug}/code/dependencies`), retry: false });
   if (q.isLoading) return <div className="space-y-3"><Skeleton className="h-40" /><Skeleton className="h-64" /></div>;
   if (q.isError) {
     if (q.error instanceof ApiError && q.error.status === 404) return <EmptyPanel icon={Gauge} title="No code map yet" text="Import this project's code to get a .NET 10 readiness score." />;
@@ -134,5 +137,5 @@ export function MigrationReadiness({ slug }: { slug: string }) {
   const pdf = async () => {
     try { await download(`/projects/${slug}/code/migration.pdf`, `${d.codebase}-migration-readiness.pdf`); } catch (e) { toast.error(e instanceof Error ? e.message : "Download failed"); }
   };
-  return <ReadinessView report={d} onPdf={pdf} />;
+  return <ReadinessView report={d} onPdf={pdf} deps={deps.data} />;
 }

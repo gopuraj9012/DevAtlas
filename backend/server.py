@@ -1278,6 +1278,7 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
                                                                     "entry_summary": code.get("entry_summary"),
                                                                     "db_summary": (code.get("db") or {}).get("summary"),
                                                                     "migration": code.get("migration"),
+                                                                    "deps": code.get("deps"),
                                                                     "db_contexts": (code.get("db") or {}).get("contexts", [])[:200],
                                                                     "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
 
@@ -1463,6 +1464,13 @@ async def code_migration(slug: str):
     """Per project: migration blockers with evidence, a 0-100 readiness score and an effort band, and how they are calculated."""
     _, meta = await _codebase_for(slug)
     return {"codebase": meta["codebase"], "name": meta["name"], "generated_at": iso(meta["generated_at"]), **(meta.get("migration") or {"projects": [], "summary": None})}
+
+
+@api_router.get("/projects/{slug}/code/dependencies")
+async def code_dependencies(slug: str):
+    """Projects, their references, the build and migration order (layers), cycles and shared libraries."""
+    _, meta = await _codebase_for(slug)
+    return {"codebase": meta["codebase"], "name": meta["name"], "generated_at": iso(meta["generated_at"]), **(meta.get("deps") or {"nodes": [], "edges": [], "order": [], "summary": None})}
 
 
 @api_router.get("/projects/{slug}/code/migration.pdf")

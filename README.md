@@ -124,7 +124,9 @@ Each imported codebase gets a **.NET 8 readiness** tab (and a section in the ana
 
 Older code gets its own rules: **.NET Framework 2.0/3.0/3.5** projects (including VS 2005 projects that name no version) are flagged to hop to 4.8 first, 4.0 to 4.6.1 to retarget, plus **LINQ to SQL** (`.dbml`, `DataContext`), `System.Data.OracleClient`, **WSE 2/3**, ASMX web references, Enterprise Library in code, **ASP.NET AJAX** (UpdatePanel/ScriptManager), `Thread.Abort`, typed DataSets, and for classic ASP computed `Server.Transfer`/`Execute` targets and include files missing from the import.
 
-Projects already on .NET 5+ show as "Already modern". Re-import a codebase to fill the tab.
+Projects already on .NET 5+ show as "Already modern".
+
+Under the projects, **Dependencies and migration order** draws the project graph in layers: layer 0 depends on nothing in the code and moves first, each later layer only on earlier ones. It flags cycles (projects that must move together), references to a built DLL instead of the project, .NET 10 projects that still reference .NET Framework ones, and the most depended-on shared libraries. Click a project to highlight what it uses and what uses it. Re-import a codebase to fill the tab.
 
 ### Classic ASP sites
 
