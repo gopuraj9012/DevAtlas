@@ -65,18 +65,19 @@ def _table(header: list[str], rows: list[list], widths: list[float], mono_cols: 
     return t
 
 
-def _on_page(canvas, doc, title: str):
+def _on_page(canvas, doc, title: str, kind: str = "code analysis report",
+             footer: str = "Static analysis without a compiler. Links carry a confidence: exact, interface, likely, ambiguous."):
     canvas.saveState()
     w, h = doc.pagesize
     canvas.setFillColor(VIOLET)
     canvas.rect(0, h - 8 * mm, w, 8 * mm, fill=1, stroke=0)
     canvas.setFillColor(colors.white)
     canvas.setFont("Helvetica-Bold", 8)
-    canvas.drawString(12 * mm, h - 5.5 * mm, "DevAtlas  -  code analysis report")
+    canvas.drawString(12 * mm, h - 5.5 * mm, f"DevAtlas  -  {kind}")
     canvas.setFont("Helvetica", 8)
     canvas.drawRightString(w - 12 * mm, h - 5.5 * mm, _t(title)[:90])
     canvas.setFillColor(GREY)
-    canvas.drawString(12 * mm, 7 * mm, "Static analysis without a compiler. Links carry a confidence: exact, interface, likely, ambiguous.")
+    canvas.drawString(12 * mm, 7 * mm, footer)
     canvas.drawRightString(w - 12 * mm, 7 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -126,6 +127,10 @@ def build_pdf(result: dict, source: dict | None = None) -> bytes:
                      [[(f"<font color='#c62828'><b>{_t(f['label'].replace('RISK · ', 'Risk: '))}</b></font>" if f["risk"] else _t(f["label"])), f["count"], _t((f["examples"] or [""])[0])]
                       for f in result["findings"]],
                      [width * 0.42, width * 0.08, width * 0.5], mono_cols=(2,), risk_rows=risky)]
+
+    mig = code.get("migration")
+    if mig and mig.get("summary"):
+        story += [Paragraph("Migration readiness", H2)] + _readiness_story(mig, width, brief=True)
 
     layers = cs.get("layers", {})
     if layers:
@@ -178,4 +183,83 @@ def build_pdf(result: dict, source: dict | None = None) -> bytes:
                          [width * x for x in (0.26, 0.08, 0.16, 0.12, 0.38)], mono_cols=(0,))]
 
     doc.build(story, onFirstPage=lambda c, d: _on_page(c, d, result["name"]), onLaterPages=lambda c, d: _on_page(c, d, result["name"]))
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------- migration readiness
+
+SEV_COLOR = {"blocker": "#c62828", "high": "#ea6a0c", "medium": "#8a6d00", "low": "#6b6b76"}
+BAND_COLOR = {"ready": "#1b7f3b", "moderate": "#8a6d00", "significant": "#ea6a0c", "rewrite": "#c62828", "modern": "#6d28d9"}
+
+
+def _readiness_story(mig: dict, width: float, brief: bool = False) -> list:
+    sm = mig["summary"]
+    projects = mig["projects"]
+    eff = sm.get("effort") or {}
+    big = ParagraphStyle("big", parent=CELL, fontName="Helvetica-Bold", fontSize=26, leading=30, textColor=colors.HexColor(BAND_COLOR.get(sm["band"]["id"], "#111114")))
+    mid = ParagraphStyle("mid", parent=CELL, fontName="Helvetica-Bold", fontSize=13, leading=16)
+    cards = [[
+        Paragraph(f"{sm['score']}<font size='12'>/100</font>", big),
+        Paragraph(_t(sm["band"]["label"]), mid),
+        Paragraph(_t(f"{eff.get('size', '-')}  ({eff['range'][0]}-{eff['range'][1]} days)") if eff else "-", mid),
+        Paragraph(str(sm["blockers"]), mid),
+        Paragraph(_t(f"{sm['legacy_projects']} of {sm['projects']}"), mid),
+    ], [
+        Paragraph("Readiness score", SMALL), Paragraph(_t(sm["band"]["meaning"]), SMALL),
+        Paragraph(_t(f"Effort band: {eff.get('label', '')}") if eff else "Effort", SMALL), Paragraph("Blockers", SMALL),
+        Paragraph(".NET Framework projects", SMALL),
+    ]]
+    c = Table(cards, colWidths=[width / 5] * 5)
+    c.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), VIOLET_SOFT), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.white),
+                           ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    story: list = [c, Spacer(1, 6)]
+    if sm.get("top_categories"):
+        story.append(Paragraph("Main blockers: " + _t(", ".join(f"{k} ({v} project{'s' if v != 1 else ''})" for k, v in sm["top_categories"][:6])), BODY))
+    rows = []
+    for p in projects:
+        e = p["effort"]
+        band = f"<font color='{BAND_COLOR.get(p['band']['id'], '#111114')}'><b>{_t(p['band']['label'])}</b></font>"
+        top = [f"<font color='{SEV_COLOR[f['severity']]}'>{_t(f['title'])}</font>" for f in p["findings"] if f["severity"] in ("blocker", "high")][:4]
+        rows.append([Paragraph(_t(p["name"]), CELL), Paragraph(_t(p["framework"]), MONO), Paragraph(_t(p["kind"]), CELL),
+                     Paragraph(f"<b>{p['score']}</b>", CELL), Paragraph(band, CELL),
+                     Paragraph(_t(f"{e['size']} ({e['range'][0]}-{e['range'][1]} d)") if e["range"][1] else _t(e["label"]), CELL),
+                     Paragraph(", ".join(top) or "-", CELL)])
+    story += [Spacer(1, 4), _table(["Project", "Framework", "Kind", "Score", "Readiness", "Effort", "Blockers and high-impact items"], rows,
+                                   [width * x for x in (0.17, 0.09, 0.13, 0.06, 0.1, 0.1, 0.35)])]
+    if brief:
+        story.append(Paragraph("Details, evidence and the scoring rules: Migration readiness tab in DevAtlas, or its PDF.", SMALL))
+        return story
+    for p in projects:
+        if not p["findings"]:
+            continue
+        frows = [[Paragraph(f"<font color='{SEV_COLOR[f['severity']]}'><b>{_t(f['severity'])}</b></font>", CELL), Paragraph(_t(f["title"]), CELL), f["count"],
+                  Paragraph(_t(f["days"]), CELL), Paragraph(_t(f["todo"]), CELL),
+                  Paragraph(_list(list(dict.fromkeys(f"{(ev['file'] or '').rsplit('/', 1)[-1]}{(':' + str(ev['line'])) if ev.get('line') else ''}" for ev in f["evidence"])), 3), MONO)]
+                 for f in p["findings"]]
+        head = Paragraph(_t(f"{p['name']}  -  {p['framework']}  -  score {p['score']} ({p['band']['label']})  -  effort {p['effort']['size']}"), H3)
+        story += [KeepTogether([head, _table(["Severity", "Finding", "Count", "Days", "What to do on .NET 8", "Where"], frows,
+                                             [width * x for x in (0.07, 0.2, 0.05, 0.05, 0.43, 0.2)])])]
+    m = sm["method"]
+    story += [Spacer(1, 8), KeepTogether([
+        Paragraph("How this is calculated", H3), Paragraph(_t("Score: " + m["score"]), BODY),
+        Paragraph(_t("Bands: " + "; ".join(f"{b['label']} from {b['from']} ({b['meaning']})" for b in m["bands"])), BODY),
+        Paragraph(_t("Effort: " + m["effort"]), BODY),
+        Paragraph(_t("Effort bands: " + "; ".join(f"{b['size']} = {b['label']}" for b in m["effort_bands"])), BODY),
+        Paragraph(_t(m["caveat"]), SMALL)])]
+    return story
+
+
+def build_readiness_pdf(name: str, mig: dict, generated_at: str | None = None) -> bytes:
+    buf = io.BytesIO()
+    pagesize = landscape(A4)
+    doc = SimpleDocTemplate(buf, pagesize=pagesize, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=14 * mm, bottomMargin=14 * mm,
+                            title=f"{name} - migration readiness", author="DevAtlas")
+    width = pagesize[0] - 24 * mm
+    story = [Paragraph(_t(f"{name}: readiness for .NET 8"), H1),
+             Paragraph(_t(f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} by DevAtlas from the code map"
+                          + (f" of {generated_at[:10]}" if generated_at else "") + ". Scores and effort are planning estimates from static analysis."), SMALL),
+             Spacer(1, 8)] + _readiness_story(mig, width)
+    footer = "Readiness = 100 minus capped penalties per blocker category. Effort = size base + days per finding, shown as a range."
+    doc.build(story, onFirstPage=lambda c, d: _on_page(c, d, name, "migration readiness", footer),
+              onLaterPages=lambda c, d: _on_page(c, d, name, "migration readiness", footer))
     return buf.getvalue()

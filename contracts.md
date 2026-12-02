@@ -288,3 +288,12 @@ Analysis runs in memory and writes nothing to MongoDB until someone confirms a s
 - `summary`: `{databases[{name, source: sqlproj|scripts|edmx|dbcontext, path}], tables, views, procedures, functions, triggers, contexts, usages, procedures_called_from_code, procedures_unused, called_not_defined, tables_written_by_code}`. At most 5000 objects and 400 usages per object.
 - `contexts`: `[{id, name, file, line, project, sets[{name, entity, entity_id, table, how}]}]`.
 - `GET /api/projects/{slug}/procedures` (the hand-written list) is kept for seeded projects without a code map.
+
+## .NET 8 readiness
+
+- Every import and analysis builds it: `code.stats.readiness_score`; analyse envelopes add `result.code.migration`.
+- `GET /api/projects/{slug}/code/migration` (signed in) → `{codebase, name, generated_at, projects[], summary}`; `summary` is null for code maps made before this feature.
+- `GET /api/projects/{slug}/code/migration.pdf` → the management PDF (score, effort, per-project table, findings with evidence, how it is calculated). 404 until the codebase is re-imported.
+- Project: `{name, path, framework, framework_family: framework|modern|standard|multi|unknown, sdk_style, kind, files, lines, score (0-100), band {id: ready|moderate|significant|rewrite|modern, label, meaning}, effort {size: S|M|L|XL|-, label, days, range [low, high]}, blockers, categories[], findings[]}`.
+- Finding: `{id, category, title, severity: blocker|high|medium|low, count, days, todo, evidence[{file, line, text}] (max 10)}`.
+- Summary: `{projects, legacy_projects, modern_projects, score, band, effort|null, blockers, projects_by_band, top_categories [[category, projects]], method {score, bands[], effort, effort_bands[], caveat}}`.

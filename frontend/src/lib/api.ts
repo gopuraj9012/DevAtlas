@@ -355,6 +355,7 @@ export interface AnalysisResult {
     methods_block: MethodsBlock;
     views: { path: string; kind: string; layout: string | null; rendered_by: string[]; links: { kind: string; what: string; targets: string[]; line: number }[]; events: { control: string; event: string; handler: string }[] }[];
     entry_summary?: EntrySummary | null; entries?: EntryPointItem[]; db_summary?: DbSummary | null; db_objects?: DbObject[];
+    migration?: { projects: MigrationProject[]; summary: MigrationSummary | null } | null;
   };
 }
 export interface EntryAuth { status: string; roles: string[]; policies: string[]; schemes?: string[]; source: string; detail: string }
@@ -384,6 +385,22 @@ export interface DbSurfaceResponse {
   codebase: string; name: string; generated_at: string; summary: DbSummary | null; objects: DbObject[];
   contexts: { id: string; name: string; file: string; line?: number; project?: string | null; sets: { name: string; entity: string; entity_id?: string | null; table: string; how: string }[] }[];
 }
+export interface MigrationFinding {
+  id: string; category: string; title: string; severity: "blocker" | "high" | "medium" | "low"; count: number; days: number; todo: string;
+  evidence: { file: string; line?: number | null; text: string }[];
+}
+export interface MigrationBand { id: string; label: string; meaning: string }
+export interface MigrationEffort { size: string; label: string; days: number; range: [number, number] }
+export interface MigrationProject {
+  name: string; path: string; framework: string; framework_family: string; sdk_style: boolean; kind: string; files: number; lines: number;
+  score: number; band: MigrationBand; effort: MigrationEffort; blockers: number; findings: MigrationFinding[]; categories: string[];
+}
+export interface MigrationSummary {
+  projects: number; legacy_projects: number; modern_projects: number; score: number; band: MigrationBand; effort: MigrationEffort | null; blockers: number;
+  projects_by_band: Record<string, number>; top_categories: [string, number][];
+  method: { score: string; bands: { from: number; id: string; label: string; meaning: string }[]; effort: string; effort_bands: { size: string; label: string; max_days: number | null }[]; caveat: string };
+}
+export interface MigrationReport { codebase: string; name: string; generated_at: string; projects: MigrationProject[]; summary: MigrationSummary | null }
 export interface EntryInventory { codebase: string; name: string; engine: string; generated_at: string; summary: EntrySummary | null; entries: EntryPointItem[] }
 export interface AnalysisEnvelope {
   analysis_id: string; expires_in: number; saved: false; can_save: boolean; target: string | null;

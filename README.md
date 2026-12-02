@@ -114,6 +114,16 @@ Each imported codebase gets a **Database** tab (and a section in the analysis re
 
 Projects that have a code map show **Database** in place of the old hand-written **Stored procs** tab (that list stays only for seeded demo projects without code). Re-import a codebase to fill it.
 
+### .NET 8 readiness
+
+Each imported codebase gets a **.NET 8 readiness** tab (and a section in the analysis report) with a **PDF for management**:
+
+- **Per project:** framework, kind (Web Forms, MVC 5, Web API 2, WCF, Windows service, console, library), a **score from 0 to 100**, a **readiness band** (Ready, Moderate, Significant, Rewrite-level) and an **effort band** (S up to 2 weeks, M 2 to 6, L 6 to 13, XL more) with a day range.
+- **Blockers with evidence:** System.Web (Web Forms pages, MVC 5, Web API 2, `HttpContext.Current`, session, modules and handlers, Global.asax, OWIN), WCF server hosting, .NET Remoting, AppDomain creation, BinaryFormatter and other unsafe formatters, Framework-only NuGet packages and control suites, plus COM+, Workflow Foundation, EF6, ConfigurationManager, registry and old-style project files. Each says what to do on .NET 8 and where it was found (file and line).
+- **How it's calculated** is shown under the results and in the PDF: score = 100 minus capped penalties per blocker category; effort = a size base plus days per finding, as a 0.7x to 1.5x range. They are planning estimates, not quotes.
+
+Projects already on .NET 5+ show as "Already modern". Re-import a codebase to fill the tab.
+
 ## Ask the codebase
 
 Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** on a project's Code map tab) and ask in plain words, for example "What happens when a user submits the Contact form?" or "Where do we write to the Orders table?". The answer walks the chain from view to action, service, repository and table, and every step links to the method or view in the code map with its file and line.

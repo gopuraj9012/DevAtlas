@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyPanel, ErrorBanner, FrameworkBadge, MicroLabel, OriginTag, Pill, ProgressMeter, SystemDot } from "@/components/kb/Bits";
 import { EntryPoints } from "@/components/kb/EntryPoints";
 import { DbSurface } from "@/components/kb/DbSurface";
+import { MigrationReadiness } from "@/components/kb/MigrationReadiness";
 import { CheckCircle, ProjectChecklist, useChecklist, useTickStep } from "@/components/kb/ProjectChecklist";
 import { StoredProcedures } from "@/components/kb/StoredProcedures";
 import { CodeMap } from "@/components/kb/CodeMap";
@@ -121,6 +122,7 @@ export default function ProjectHub() {
               <TabsTrigger value="overview">Overview</TabsTrigger>
               {p.codebase && <TabsTrigger value="code">Code map</TabsTrigger>}
               {p.codebase && <TabsTrigger value="entries">Entry points</TabsTrigger>}
+              {p.codebase && <TabsTrigger value="readiness">.NET 8 readiness</TabsTrigger>}
               <TabsTrigger value="checklist">Checklist</TabsTrigger>
               {p.codebase ? <TabsTrigger value="database">Database</TabsTrigger> : p.system === "legacy" && <TabsTrigger value="procedures">Stored procs</TabsTrigger>}
               <TabsTrigger value="architecture">Architecture</TabsTrigger>
@@ -147,6 +149,7 @@ export default function ProjectHub() {
             </TabsContent>
             {p.codebase && <TabsContent value="code" className="pt-6"><CodeMap slug={slug} /></TabsContent>}
             {p.codebase && <TabsContent value="entries" className="pt-6"><EntryPoints slug={slug} /></TabsContent>}
+            {p.codebase && <TabsContent value="readiness" className="pt-6"><MigrationReadiness slug={slug} /></TabsContent>}
             <TabsContent value="checklist" className="pt-6"><ProjectChecklist slug={slug} /></TabsContent>
             {p.codebase && <TabsContent value="database" className="pt-6"><DbSurface slug={slug} /></TabsContent>}
             {!p.codebase && p.system === "legacy" && <TabsContent value="procedures" className="pt-6"><StoredProcedures slug={slug} /></TabsContent>}

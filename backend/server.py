@@ -42,7 +42,7 @@ from analysis import (  # noqa: E402
     PUBLIC_MAX_ZIP_BYTES, AnalysisError, check_public_rate, check_public_size, envelope as analysis_envelope, forget as forget_analysis,
     recall as recall_analysis, remember as remember_analysis, run_analysis,
 )
-from report import build_pdf  # noqa: E402
+from report import build_pdf, build_readiness_pdf  # noqa: E402
 from codeqa import MODEL_RX, PROVIDERS, CodeGraph, QAError, ai_available, ask_ai  # noqa: E402
 from code_index import UI_KIND_LABEL, _short, methods_block, to_markdown as code_to_markdown  # noqa: E402
 import roslyn  # noqa: E402
@@ -1273,6 +1273,7 @@ async def save_code_index(db, codebase: str, name: str, code: dict, user: dict) 
     await db.code_meta.update_one({"codebase": codebase}, {"$set": {"codebase": codebase, "name": name, "stats": code["stats"], "model": model,
                                                                     "entry_summary": code.get("entry_summary"),
                                                                     "db_summary": (code.get("db") or {}).get("summary"),
+                                                                    "migration": code.get("migration"),
                                                                     "db_contexts": (code.get("db") or {}).get("contexts", [])[:200],
                                                                     "generated_at": now(), "generated_by": user["name"]}}, upsert=True)
 
@@ -1451,6 +1452,22 @@ async def code_entries(slug: str):
     entries = await get_db().code_entries.find({"codebase": meta["codebase"]}, {"_id": 0, "codebase": 0}).to_list(MAX_ENTRIES)
     return {"codebase": meta["codebase"], "name": meta["name"], "engine": meta["stats"].get("engine", "tree-sitter"), "generated_at": iso(meta["generated_at"]),
             "summary": meta.get("entry_summary"), "entries": entries, "labels": {"groups": ENTRY_GROUP_LABEL, "kinds": ENTRY_KIND_LABEL}}
+
+
+@api_router.get("/projects/{slug}/code/migration")
+async def code_migration(slug: str):
+    """Per project: migration blockers with evidence, a 0-100 readiness score and an effort band, and how they are calculated."""
+    _, meta = await _codebase_for(slug)
+    return {"codebase": meta["codebase"], "name": meta["name"], "generated_at": iso(meta["generated_at"]), **(meta.get("migration") or {"projects": [], "summary": None})}
+
+
+@api_router.get("/projects/{slug}/code/migration.pdf")
+async def code_migration_pdf(slug: str):
+    _, meta = await _codebase_for(slug)
+    if not meta.get("migration"):
+        raise HTTPException(404, "Re-import this codebase to calculate migration readiness.")
+    pdf = await asyncio.to_thread(build_readiness_pdf, meta["name"], meta["migration"], iso(meta["generated_at"]))
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{meta["codebase"]}-migration-readiness.pdf"'})
 
 
 @api_router.get("/projects/{slug}/code/database")

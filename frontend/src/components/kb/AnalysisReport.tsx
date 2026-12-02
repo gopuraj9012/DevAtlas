@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { EntryTable } from "./EntryPoints";
 import { DbObjects } from "./DbSurface";
+import { ReadinessView } from "./MigrationReadiness";
 import { AlertTriangle, FileText, ShieldAlert } from "lucide-react";
 import type { AnalysisResult } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -79,6 +80,13 @@ export function AnalysisReport({ r, banner, actions }: { r: AnalysisResult; bann
           </table>
         </div>
       </Card>
+
+      {r.code.migration?.summary && (
+        <div>
+          <h2 className="mb-2 text-base font-bold">Readiness for .NET 8</h2>
+          <ReadinessView report={r.code.migration} compact />
+        </div>
+      )}
 
       {(r.code.db_objects?.length ?? 0) > 0 && (
         <Card className="p-5">
