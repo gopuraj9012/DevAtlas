@@ -30,6 +30,23 @@ dotnet tools/DevAtlas.Analyzer/bin/Release/net10.0/devatlas-analyzer.dll C:\src\
 | `--source-only` | Skip MSBuild: Roslyn parses and binds the `.cs` files in one compilation without project references or packages. |
 | `--max-files N` | Stop after N source files (default 20000). |
 
+## Code fixes (`fix`)
+
+Used by the migration assistant on a migration branch. It edits files in place, so never point it at your working copy.
+
+```powershell
+dotnet tools/DevAtlas.Analyzer/bin/Release/net10.0/devatlas-analyzer.dll fix C:\work\branch --rules httpcontext,appsettings,binaryformatter -o report.json
+```
+
+| Rule | What it does |
+|---|---|
+| `httpcontext` | `HttpContext.Current` (reads) → `HttpContextShim.Current`; generates `DevAtlas.Migration/HttpContextShim.cs` per project. |
+| `appsettings` | `ConfigurationManager.AppSettings["Key"]` → `AppSettings.Key`; generates a typed `DevAtlas.Migration/AppSettings.cs`. |
+| `binaryformatter` | Adds a TODO above each `BinaryFormatter` use (it is gone in .NET 9+). |
+
+It adds `using DevAtlas.Migration;`, adds `<Compile Include>` for generated files in old-style projects, and keeps each file's BOM and line endings.
+The report lists `changes[{file, line, rule, before, after}]`, `generated`, `projects_updated` and `warnings`.
+
 ## How projects are loaded
 
 1. **MSBuild** (default): every C# project in the solution, with its project references and (restored) packages.

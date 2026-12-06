@@ -1674,6 +1674,9 @@ async def _ingest_from_source(files: list[dict], source: dict, user: dict, targe
             raise HTTPException(422, "No .NET projects (.csproj) were found at that location.")
         raise
     result["source"] = source
+    if source.get("kind") == "local" and result.get("code", {}).get("codebase"):
+        # remembered so the migration assistant can offer this folder as the run source
+        await get_db().code_meta.update_one({"codebase": result["code"]["codebase"]}, {"$set": {"source": {"kind": "local", "path": source["path"]}}})
     await _audit_import(user, source, result)
     return result
 

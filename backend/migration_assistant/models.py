@@ -57,6 +57,19 @@ class GithubExportIn(BaseModel):
     limit: int = Field(default=100, ge=1, le=300)
 
 
+class RunIn(BaseModel):
+    source_path: str = Field(min_length=2, max_length=500)
+    item_ids: list[str] = Field(default_factory=list, max_length=500)
+    steps: list[Literal["sdk_style", "retarget", "multitarget", "code_fixes"]] = Field(default_factory=lambda: ["sdk_style", "retarget"], min_length=1)
+    rules: list[Literal["httpcontext", "appsettings", "binaryformatter"]] = Field(default_factory=lambda: ["httpcontext", "appsettings", "binaryformatter"])
+    build: bool = True
+    tests: bool = False
+
+
+class PullRequestIn(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+
+
 class ItemIn(BaseModel):
     title: str = Field(min_length=3, max_length=300)
     kind: Literal["entry_point", "project_prep", "project_convert", "manual"] = "manual"

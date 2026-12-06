@@ -420,9 +420,20 @@ export interface MigrationStatus {
 export interface MigrationPlan {
   id: string; name: string; project: string; codebase: string; target_framework: string; status: "draft" | "active" | "paused" | "done"; notes?: string | null;
   waves: { wave: number; name: string; projects: string[]; days: number; goal: string }[]; strategies: MigrationStrategy[];
-  generated_at?: string | null; plan_summary?: { projects: number; to_migrate: number; waves: number; items: number; days: number; truncated: boolean; by_strategy: Record<string, number> } | null;
+  generated_at?: string | null; source_path?: string | null; plan_summary?: { projects: number; to_migrate: number; waves: number; items: number; days: number; truncated: boolean; by_strategy: Record<string, number> } | null;
   baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
   created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number };
+}
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes";
+export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
+export interface MigrationRun {
+  id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
+  steps: RunStep[]; rules: FixRule[]; source_path: string; branch: string; projects: string[]; item_ids: string[]; build_requested: boolean; tests_requested: boolean;
+  started_at: string | null; finished_at: string | null; started_by: string; error?: string | null; pr_url?: string | null;
+  workspace?: { mode: "worktree" | "snapshot"; repo: string; worktree: string; prefix: string; base: string } | null;
+  results: { step: RunStep; changed: string[]; notes: string[] }[];
+  build: { ok: boolean; errors: string[]; error_count: number; seconds: number; targets: string[]; tests?: { ok: boolean; failed: number | null; passed: number | null } } | null;
+  commit: string | null; stat?: string | null; files_changed?: number; diff?: string | null; diff_truncated?: boolean; log?: string | null;
 }
 export interface MigrationStrategy {
   project: string; path: string; kind: string; framework: string; score: number | null; effort_days: number; strategy: "in_place" | "strangler" | "rebuild" | "done";

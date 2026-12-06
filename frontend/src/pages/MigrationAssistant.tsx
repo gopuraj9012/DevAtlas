@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { CheckCircle2, CircleAlert, ClipboardList, Download, FolderGit2, Gauge, Plus, Route, Sparkles, Trash2, Wrench } from "lucide-react";
 import { api, download, type DependencyGraphData, type MigrationItem, type MigrationPlan, type MigrationPortfolio, type MigrationStatus } from "@/lib/api";
 import { DependencyGraph } from "@/components/kb/DependencyGraph";
+import { MigrationRuns } from "@/components/kb/MigrationRuns";
 import { useAuth } from "@/lib/auth";
 import { cn, timeAgo } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
@@ -314,6 +315,7 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
             </table>
           </Card>
           {deps.data?.summary && deps.data.nodes.length > 1 && <DependencyGraph g={deps.data} />}
+          <MigrationRuns key={p.id} plan={p} canEdit={canEdit} />
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">Wave board</h2>

@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 1 of 6)
+### Migration assistant (phase 2 of 6)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -153,7 +153,16 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 
 The **wave board** tracks status per item; click one for its details, owner, actual days, pull request and notes. Export the backlog as **CSV**, as a **plan PDF**, or as **GitHub issues** (one per item; needs `GITHUB_TOKEN` with Issues: write; already-exported items are skipped). Regenerating keeps started and manual items, exported issue links and overrides.
 
-The full plan (preparation fixes, conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
+**Prepare on .NET Framework** (phase 2), on the same tab: maintainers start a **run** on the solution folder (inside `LOCAL_IMPORT_ROOTS`) and pick steps:
+
+- **SDK-style project files:** old `.csproj` files become SDK-style, still on .NET Framework. `packages.config` moves to `PackageReference`; web projects use `MSBuild.SDK.SystemWeb` (plus the web targets package, so `dotnet build` works without Visual Studio); `.cs` files the old project left out stay out.
+- **Retarget to 4.8:** projects, `app.config`, `web.config` and `packages.config`.
+- **Multi-target libraries:** class libraries with no System.Web, WCF or Windows-only code build for `net48;netstandard2.0`.
+- **Roslyn code fixes:** `HttpContext.Current` to an injectable shim, `ConfigurationManager.AppSettings["x"]` to a typed `AppSettings` class, and a TODO on every `BinaryFormatter` use. Each fix adds a small shim so the code still builds on .NET Framework.
+
+DevAtlas never edits your folder. In a git repository it adds a **worktree** on a new branch `migration/<codebase>/<id>` under `MIGRATION_WORKSPACE`; a folder that is not in git is copied once to a snapshot repository there. It commits the changes, runs `dotnet build` (and `dotnet test` if asked), and shows the summary, the diff and the live log. From a run you can **download the patch**, **open a draft pull request** (git repositories with a GitHub origin; pushes the branch; needs `GITHUB_TOKEN` with Contents and Pull requests: write; linked work items move to In review) or **discard** it (removes the worktree and the local branch). Nothing is pushed until you choose Open pull request.
+
+The full plan (conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
 
 ## Ask the codebase
 

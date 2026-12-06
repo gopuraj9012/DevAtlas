@@ -14,9 +14,17 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from . import planner, workspace
+import asyncio
+import os
+import re
+import secrets
+from pathlib import Path
+
+import httpx
+
+from . import planner, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, PullRequestIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -38,6 +46,12 @@ async def ensure_indexes(db) -> None:
     for coll, indexes in COLLECTIONS.items():
         for keys in indexes:
             await db[coll].create_index(keys)
+    # a run cannot survive an API restart: mark the ones that were in flight
+    await db.transformation_runs.update_many({"status": {"$in": ["queued", "running"]}},
+                                             {"$set": {"status": "failed", "error": "The API restarted while this run was in progress. Discard it and run again."}})
+
+
+RUN_TASKS: set = set()   # keep background runs referenced until they finish
 
 
 def build_router(ctx: Context) -> APIRouter:
@@ -58,7 +72,7 @@ def build_router(ctx: Context) -> APIRouter:
             "id": str(p["_id"]), "name": p["name"], "project": p["project"], "codebase": p["codebase"], "target_framework": p["target_framework"],
             "status": p["status"], "notes": p.get("notes"), "waves": p.get("waves", []), "strategies": list((p.get("strategies") or {}).values()),
             "generated_at": ctx.iso(p.get("generated_at")), "plan_summary": p.get("plan_summary"),
-            "baseline": p.get("baseline"), "created_at": ctx.iso(p.get("created_at")), "created_by": p.get("created_by"),
+            "source_path": p.get("source_path"), "baseline": p.get("baseline"), "created_at": ctx.iso(p.get("created_at")), "created_by": p.get("created_by"),
             "updated_at": ctx.iso(p.get("updated_at")), "updated_by": p.get("updated_by"),
             "counts": counts or {"items": 0, "done": 0, "runs": 0, "parity": 0},
         }
@@ -209,7 +223,8 @@ def build_router(ctx: Context) -> APIRouter:
             await db.migration_items.insert_many(docs)
         await db.migration_plans.update_one({"_id": p["_id"]}, {"$set": {
             "strategies": {k.replace(".", "\uff0e"): v for k, v in result["strategies"].items()}, "waves": result["waves"], "plan_summary": result["summary"],
-            "generated_at": stamp, "updated_at": stamp, "updated_by": user["name"]}})
+            "generated_at": stamp, "updated_at": stamp, "updated_by": user["name"],
+            **({"source_path": meta["source"]["path"]} if not p.get("source_path") and (meta.get("source") or {}).get("path") else {})}})
         await ctx.audit(user, "migration.plan_generate", p["name"], {"items": len(docs), "kept": kept, "waves": result["summary"]["waves"]})
         return {**plan_out(await load_plan(plan_id), await counts(p["_id"])), "created": len(docs), "kept": kept}
 
@@ -304,14 +319,189 @@ def build_router(ctx: Context) -> APIRouter:
             await ctx.audit(user, "migration.item_update", item["title"], {k: {"from": item.get(k), "to": v} for k, v in changes.items() if item.get(k) != v})
         return item_out(await db.migration_items.find_one({"_id": item["_id"]}))
 
-    # ---------------------------------------------------------------- runs and parity (written by later phases)
+    # ---------------------------------------------------------------- runs (phase 2: prepare on .NET Framework)
+
+    def run_out(r: dict, full: bool = False) -> dict:
+        out = {k: v for k, v in r.items() if k not in ("_id", "plan_id", "diff", "log") or full}
+        out.update({"id": str(r["_id"]), "plan_id": str(r["plan_id"]), "started_at": ctx.iso(r.get("started_at")), "finished_at": ctx.iso(r.get("finished_at"))})
+        out.pop("_id", None)
+        if full and r.get("status") in ("queued", "running"):
+            out["log"] = "\n".join(runner.LIVE.get(str(r["_id"]), []))
+        return out
+
+    async def load_run(run_id: str) -> dict:
+        r = await ctx.get_db().transformation_runs.find_one({"_id": oid(run_id, "run")})
+        if not r:
+            raise HTTPException(404, "That run does not exist.")
+        return r
+
+    def check_source(path: str) -> Path:
+        roots = ctx.local_roots()
+        if not roots:
+            raise HTTPException(403, "Set LOCAL_IMPORT_ROOTS in backend/.env: runs only read solutions from those folders.")
+        try:
+            src = Path(path.strip().strip('"')).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise HTTPException(404, "That folder does not exist on the machine running DevAtlas.")
+        if src.is_file():
+            src = src.parent
+        if not any(src == r or r in src.parents for r in roots):
+            raise HTTPException(403, "That folder is outside LOCAL_IMPORT_ROOTS.")
+        return src
 
     @router.get("/plans/{plan_id}/runs")
     async def list_runs(plan_id: str):
         await enabled()
         p = await load_plan(plan_id)
-        return [{**{k: v for k, v in r.items() if k not in ("_id", "plan_id")}, "id": str(r["_id"])}
-                async for r in ctx.get_db().transformation_runs.find({"plan_id": p["_id"]}).sort("started_at", -1).limit(200)]
+        return [run_out(r) async for r in ctx.get_db().transformation_runs.find({"plan_id": p["_id"]}).sort("started_at", -1).limit(200)]
+
+    @router.post("/plans/{plan_id}/runs")
+    async def start_run(plan_id: str, body: RunIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        db = ctx.get_db()
+        if not p.get("strategies"):
+            raise HTTPException(409, "Generate the plan first.")
+        if await db.transformation_runs.find_one({"plan_id": p["_id"], "status": {"$in": ["queued", "running"]}}):
+            raise HTTPException(409, "A run is already in progress for this plan.")
+        src = check_source(body.source_path)
+        strategies = list((p.get("strategies") or {}).values())
+        items = []
+        if body.item_ids:
+            items = await db.migration_items.find({"plan_id": p["_id"], "_id": {"$in": [oid(i, "work item") for i in body.item_ids]}}).to_list(500)
+            paths = {i["project"] for i in items if i.get("project")}
+        else:
+            paths = {s["path"] for s in strategies if s["strategy"] != "done" and s.get("wave") is not None}
+        meta = await db.code_meta.find_one({"codebase": p["codebase"]}, {"migration.projects": 1})
+        ready = {x["path"]: x for x in ((meta or {}).get("migration") or {}).get("projects", [])}
+        projects = [{"path": s["path"], "kind": s["kind"], "library_ok": s["kind"] == "Class library" and not ready.get(s["path"], {}).get("categories")}
+                    for s in strategies if s["path"] in paths and s["path"].lower().endswith(("proj"))]
+        if not projects:
+            raise HTTPException(400, "None of the chosen work items belong to a .NET project.")
+        sln = next((f for f in sorted(os.listdir(src)) if f.lower().endswith((".sln", ".slnx"))), None)
+        run_key = secrets.token_hex(4)
+        plan_key = re.sub(r"[^a-z0-9-]+", "-", p["codebase"].lower()).strip("-") or "plan"
+        branch = f"migration/{plan_key}/{run_key}"
+        doc = {"plan_id": p["_id"], "status": "queued", "steps": body.steps, "rules": body.rules if "code_fixes" in body.steps else [], "source_path": str(src),
+               "branch": branch, "projects": [x["path"] for x in projects], "item_ids": [str(i["_id"]) for i in items], "build_requested": body.build,
+               "tests_requested": body.tests, "started_at": ctx.now(), "started_by": user["name"], "results": [], "build": None, "commit": None}
+        res = await db.transformation_runs.insert_one(doc)
+        rid = str(res.inserted_id)
+        runner.LIVE[rid] = []
+        await db.migration_plans.update_one({"_id": p["_id"]}, {"$set": {"source_path": str(src)}})
+        await ctx.audit(user, "migration.run_start", p["name"], {"run": rid, "steps": body.steps, "source": str(src), "branch": branch})
+        try:
+            from roslyn import analyzer_command
+            analyzer = analyzer_command()
+        except Exception:  # pragma: no cover - analyzer is optional
+            analyzer = None
+
+        def job() -> dict:
+            out: dict = {"status": "running"}
+            try:
+                info = runner.prepare(rid, plan_key, src, branch)
+                out["workspace"] = info
+                wt = Path(info["worktree"])
+                out["results"] = runner.apply_steps(rid, wt, info["prefix"], projects, body.steps, body.rules, analyzer)
+                summary = "; ".join(f"{r['step']}: {len(r['changed'])} files" for r in out["results"])
+                out["commit"] = runner.commit(rid, wt, f"DevAtlas: prepare for .NET 10 ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
+                if body.build:
+                    targets = [sln] if sln else [x["path"] for x in projects]
+                    builds = [runner.build(rid, wt, info["prefix"], t, body.tests) for t in targets]
+                    out["build"] = {"ok": all(b["ok"] for b in builds), "errors": [e for b in builds for e in b["errors"]][:60],
+                                    "error_count": sum(b["error_count"] for b in builds), "seconds": round(sum(b["seconds"] for b in builds), 1),
+                                    "targets": targets, **({"tests": builds[0].get("tests")} if body.tests else {})}
+                out["status"] = "succeeded" if (out["commit"] or {}).get("commit") and (not body.build or out["build"]["ok"]) else \
+                    "no_changes" if not (out["commit"] or {}).get("commit") else "build_failed"
+            except runner.RunError as e:
+                out["status"], out["error"] = "failed", str(e)
+                runner._log(rid, f"!! {e}")
+            except Exception as e:  # pragma: no cover - keep the run record honest
+                out["status"], out["error"] = "failed", f"{type(e).__name__}: {e}"
+                runner._log(rid, f"!! {out['error']}")
+            return out
+
+        async def background():
+            await db.transformation_runs.update_one({"_id": res.inserted_id}, {"$set": {"status": "running"}})
+            out = await asyncio.to_thread(job)
+            commit = out.pop("commit", None) or {}
+            log = "\n".join(runner.LIVE.pop(rid, []))
+            await db.transformation_runs.update_one({"_id": res.inserted_id}, {"$set": {
+                **out, "commit": commit.get("commit"), "stat": commit.get("stat"), "files_changed": commit.get("files", 0), "diff": commit.get("diff"),
+                "diff_truncated": commit.get("diff_truncated", False), "log": log[-runner.MAX_LOG:], "finished_at": ctx.now()}})
+            if out.get("status") in ("succeeded", "build_failed") and items:
+                await db.migration_items.update_many({"_id": {"$in": [i["_id"] for i in items]}, "status": "todo"}, {"$set": {"status": "in_progress", "updated_at": ctx.now()}})
+
+        task = asyncio.create_task(background())
+        RUN_TASKS.add(task)
+        task.add_done_callback(RUN_TASKS.discard)
+        return run_out({**doc, "_id": res.inserted_id})
+
+    @router.get("/runs/{run_id}")
+    async def get_run(run_id: str):
+        await enabled()
+        return run_out(await load_run(run_id), full=True)
+
+    @router.get("/runs/{run_id}/patch")
+    async def run_patch(run_id: str):
+        await enabled()
+        r = await load_run(run_id)
+        if not r.get("commit") or not r.get("workspace") or not Path(r["workspace"]["worktree"]).exists():
+            raise HTTPException(404, "This run has no changes to download (or its branch was discarded).")
+        text = await asyncio.to_thread(runner.patch, r["workspace"])
+        return Response(text, media_type="text/x-patch; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{r["branch"].replace("/", "-")}.patch"'})
+
+    @router.post("/runs/{run_id}/discard")
+    async def discard_run(run_id: str, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        r = await load_run(run_id)
+        if r["status"] in ("queued", "running"):
+            raise HTTPException(409, "Wait for the run to finish before discarding it.")
+        lines = await asyncio.to_thread(runner.discard, r["workspace"], r["branch"]) if r.get("workspace") else []
+        await ctx.get_db().transformation_runs.update_one({"_id": r["_id"]}, {"$set": {"status": "discarded", "discarded_at": ctx.now(), "discard_log": lines}})
+        await ctx.audit(user, "migration.run_discard", r["branch"], {"run": run_id})
+        return run_out(await load_run(run_id))
+
+    @router.post("/runs/{run_id}/pull-request")
+    async def open_pull_request(run_id: str, body: PullRequestIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        r = await load_run(run_id)
+        if r.get("pr_url"):
+            return run_out(r)
+        if r["status"] != "succeeded" or not r.get("commit"):
+            raise HTTPException(409, "Only a run that succeeded (changes committed and built) can become a pull request.")
+        info = r.get("workspace") or {}
+        if info.get("mode") != "worktree":
+            raise HTTPException(409, "This solution is not in git, so there is nothing to push. Download the patch instead.")
+        gh = await asyncio.to_thread(runner.remote_github, info["repo"])
+        if not gh:
+            raise HTTPException(409, "The repository's origin is not on GitHub. Push the branch yourself, or download the patch.")
+        token = os.environ.get("GITHUB_TOKEN")
+        if not token:
+            raise HTTPException(503, "Set GITHUB_TOKEN in backend/.env (Contents: write and Pull requests: write) and restart the API.")
+        p = await ctx.get_db().migration_plans.find_one({"_id": r["plan_id"]})
+        try:
+            await asyncio.to_thread(runner._git, run_id, ["push", "-u", "origin", r["branch"]], Path(info["worktree"]))
+        except runner.RunError as e:
+            raise HTTPException(502, f"git push failed: {e}")
+        base = await asyncio.to_thread(runner.default_branch, info["repo"])
+        notes = "\n".join(f"- **{x['step']}**: {len(x['changed'])} files. " + " ".join(x["notes"][:5]) for x in r.get("results", []))
+        build = r.get("build") or {}
+        pr_body = (f"Prepared by DevAtlas Migration Assistant for **{p['name']}** (target {p['target_framework']}). Behaviour should be unchanged on .NET Framework.\n\n"
+                   f"{notes}\n\nBuild: {'passed' if build.get('ok') else 'not run' if not build else 'failed'}.\n\nReview the diff before merging.")
+        async with httpx.AsyncClient(timeout=30) as http:
+            resp = await http.post(f"https://api.github.com/repos/{gh[0]}/{gh[1]}/pulls", headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "DevAtlas"},
+                                   json={"title": body.title or f"Prepare for .NET 10: {', '.join(r['steps'])}", "head": r["branch"], "base": base, "body": pr_body, "draft": True})
+        if resp.status_code >= 400:
+            raise HTTPException(502, f"GitHub refused the pull request ({resp.status_code}). The branch {r['branch']} was pushed; open it on GitHub.")
+        url = resp.json().get("html_url")
+        await ctx.get_db().transformation_runs.update_one({"_id": r["_id"]}, {"$set": {"pr_url": url}})
+        if r.get("item_ids"):
+            await ctx.get_db().migration_items.update_many({"_id": {"$in": [ObjectId(i) for i in r["item_ids"]]}},
+                                                           {"$set": {"status": "in_review", "pr_url": url, "updated_at": ctx.now(), "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.pull_request", r["branch"], {"run": run_id, "url": url})
+        return run_out(await load_run(run_id))
 
     @router.get("/plans/{plan_id}/parity")
     async def list_parity(plan_id: str):
