@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>@ViewBag.Title - Shop</title>
+    @Styles.Render("~/Content/css")
+</head>
+<body>
+    @if (Request.IsAuthenticated) { <span>signed in</span> }
+    @RenderBody()
+    @Scripts.Render("~/bundles/app")
+</body>
+</html>

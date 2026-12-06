@@ -16,6 +16,12 @@ const STEPS: { id: RunStep; label: string; text: string }[] = [
   { id: "multitarget", label: "Multi-target class libraries", text: "Libraries with no System.Web, WCF or Windows-only code build for net48 and netstandard2.0, so old and new apps can share them." },
   { id: "code_fixes", label: "Roslyn code fixes", text: "Mechanical rewrites with the Roslyn analyzer. Each one adds a small shim so the code still builds on .NET Framework." },
 ];
+const CONVERT_STEPS: { id: RunStep; label: string; text: string }[] = [
+  { id: "scaffold", label: "Create the .NET 10 projects", text: "A .NET 10 project per old project in src.net10/, same folders: Program.cs from Global.asax and App_Start, appsettings.json from web.config (secrets replaced by placeholders), views with bundles turned into tags, static files in wwwroot, packages mapped. The old projects stay as they are." },
+  { id: "rewrite", label: "Rewrite MVC and Web API code", text: "Roslyn rewrites in src.net10/: namespaces, action results, Request APIs, attributes, ApiController to ControllerBase with routes and verbs, ConfigurationManager and HttpContext.Current. TODO comments where a safe rewrite isn't possible." },
+  { id: "build_fix", label: "Build, fix and try it", text: "Builds the .NET 10 projects, applies rule fixes and builds again. Errors left over become work items. If it builds, DevAtlas starts the web app and requests the home page." },
+];
+const ALL_STEPS = [...STEPS, ...CONVERT_STEPS];
 const RULES: { id: FixRule; label: string }[] = [
   { id: "httpcontext", label: "HttpContext.Current to an injectable shim" },
   { id: "appsettings", label: "ConfigurationManager.AppSettings to a typed AppSettings class" },
@@ -26,7 +32,7 @@ const STATUS: Record<MigrationRun["status"], { label: string; tone: "green" | "a
   build_failed: { label: "Build failed", tone: "red" }, no_changes: { label: "No changes", tone: "neutral" }, failed: { label: "Failed", tone: "red" },
   discarded: { label: "Discarded", tone: "neutral" },
 };
-const STEP_LABEL = Object.fromEntries(STEPS.map((s) => [s.id, s.label]));
+const STEP_LABEL = Object.fromEntries(ALL_STEPS.map((s) => [s.id, s.label]));
 const live = (r?: MigrationRun) => !!r && (r.status === "queued" || r.status === "running");
 
 function Diff({ text, truncated }: { text: string; truncated?: boolean }) {
@@ -51,6 +57,30 @@ function Diff({ text, truncated }: { text: string; truncated?: boolean }) {
       })}
       {truncated && <p className="text-[12px] text-muted-foreground">The diff was too large to show in full. Download the patch for all of it.</p>}
       {files.length === 0 && <p className="text-[12px] text-muted-foreground">No diff.</p>}
+    </div>
+  );
+}
+
+function Net10Summary({ r }: { r: MigrationRun }) {
+  const n = r.net10!;
+  const made = (n.net10_projects ?? []).filter((p) => !p.skipped);
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-2">
+      <div className="font-medium">.NET 10</div>
+      {made.length > 0 && <ul className="list-disc pl-5 text-[12.5px]">{made.map((p) => <li key={p.project}><span className="font-mono">{p.new_project}</span> <span className="text-muted-foreground">({p.shape}, {p.sdk}, {p.lines} lines of C#)</span></li>)}</ul>}
+      {n.rewrite_stats && <p className="text-[12.5px] text-muted-foreground">{n.rewrite_stats.rewrites} rewrites in {n.rewrite_stats.files_changed} of {n.rewrite_stats.files} files; {n.rewrite_stats.todos} TODOs left for people.</p>}
+      {n.smoke && (
+        <p className="text-[12.5px]"><Pill tone={n.smoke.ok ? "green" : "red"}>{n.smoke.ok ? "runs" : "did not start"}</Pill>{" "}
+          GET / answered {n.smoke.status ?? "nothing"}{n.smoke.title ? ` ("${n.smoke.title}")` : ""}{n.smoke.error ? `: ${n.smoke.error}` : ""}. This shows it starts, not that it behaves the same: the parity checks in phase 4 do that.</p>
+      )}
+      {(n.leftovers ?? []).length > 0 && (
+        <details><summary className="cursor-pointer text-[12.5px]">{n.leftovers!.reduce((k, g) => k + g.count, 0)} build errors left, in {n.leftovers!.length} files (now work items on the wave board)</summary>
+          <ul className="mt-1 max-h-[200px] overflow-auto pl-4 font-mono text-[11.5px]">{n.leftovers!.flatMap((g) => g.errors.map((e, i) => <li key={g.file + i}>{g.file}({e.line}): {e.code} {e.message}</li>))}</ul></details>
+      )}
+      {(n.todos ?? []).length > 0 && (
+        <details><summary className="cursor-pointer text-[12.5px]">{n.todos!.length} TODO(DevAtlas) comments to review</summary>
+          <ul className="mt-1 max-h-[200px] overflow-auto pl-4 text-[11.5px]">{n.todos!.map((t, i) => <li key={i}><span className="font-mono">{t.file}:{t.line}</span> {t.text}</li>)}</ul></details>
+      )}
     </div>
   );
 }
@@ -102,6 +132,7 @@ function RunDetail({ runId, canEdit, onClose }: { runId: string; canEdit: boolea
                     {x.notes.length > 0 && <ul className="mt-1 list-disc pl-5 text-[12.5px] text-muted-foreground">{x.notes.slice(0, 12).map((n, i) => <li key={i}>{n}</li>)}</ul>}
                   </div>
                 ))}
+                {r.net10 && <Net10Summary r={r} />}
                 {r.build && !r.build.ok && r.build.errors.length > 0 && (
                   <div className="rounded-lg border border-border p-2"><div className="font-medium">Build errors</div>
                     <pre className="mt-1 max-h-[220px] overflow-auto whitespace-pre-wrap text-[11.5px] text-destructive">{r.build.errors.join("\n")}</pre></div>
@@ -146,9 +177,10 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
   const [rules, setRules] = useState<FixRule[]>(["httpcontext", "appsettings", "binaryformatter"]);
   const [build, setBuild] = useState(true);
   const [tests, setTests] = useState(false);
+  const [baseRun, setBaseRun] = useState("");
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const go = useMutation({
-    mutationFn: () => api<MigrationRun>(`/migration/plans/${plan.id}/runs`, { body: { source_path: path.trim(), steps: STEPS.map((s) => s.id).filter((s) => steps.includes(s)), rules, build, tests } }),
+    mutationFn: () => api<MigrationRun>(`/migration/plans/${plan.id}/runs`, { body: { source_path: path.trim(), steps: ALL_STEPS.map((s) => s.id).filter((s) => steps.includes(s)), rules, build, tests, base_run_id: baseRun || null } }),
     onSuccess: (r) => { setStart(false); qc.invalidateQueries({ queryKey: ["migration"] }); setOpenRun(r.id); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not start the run"),
   });
@@ -157,8 +189,8 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
   return (
     <Card className="p-4">
       <div className="flex flex-wrap items-start gap-2">
-        <div><h2 className="font-semibold">Prepare on .NET Framework</h2>
-          <p className="max-w-[720px] text-[12.5px] text-muted-foreground">Automated, behaviour-preserving changes on a migration branch: SDK-style projects, 4.8, multi-targeted libraries and Roslyn code fixes. DevAtlas builds the result. It works in a separate git worktree and never edits your folder.</p></div>
+        <div><h2 className="font-semibold">Prepare and convert</h2>
+          <p className="max-w-[720px] text-[12.5px] text-muted-foreground">Automated changes on a migration branch: preparation on .NET Framework (SDK-style projects, 4.8, multi-targeted libraries, code fixes), then a .NET 10 copy side by side in src.net10/. DevAtlas builds the result. It works in a separate git worktree and never edits your folder.</p></div>
         {canEdit && <Button className="ml-auto" onClick={() => { setPath(plan.source_path ?? path); setStart(true); }} disabled={busy}><Play /> {busy ? "Run in progress" : "New run"}</Button>}
       </div>
       {list.length > 0 ? (
@@ -178,12 +210,13 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
       ) : <p className="mt-3 text-[12.5px] text-muted-foreground">No runs yet.</p>}
       {openRun && <RunDetail runId={openRun} canEdit={canEdit} onClose={() => setOpenRun(null)} />}
       <Dialog open={start} onOpenChange={setStart}>
-        <DialogContent title="Start a preparation run" description="Changes are made on a new branch in a separate worktree, then built. Nothing is pushed until you choose Open pull request." className="max-w-[640px]">
+        <DialogContent title="Start a run" description="Changes are made on a new branch in a separate worktree, then built. Nothing is pushed until you choose Open pull request." className="max-h-[90vh] max-w-[640px] overflow-y-auto">
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); go.mutate(); }}>
             <div><Label htmlFor="run-path">Solution folder on this machine</Label>
               <Input id="run-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\\Users\\you\\source\\repos\\MyApp" className="font-mono" />
               <p className="mt-1 text-[11.5px] text-muted-foreground">Must be inside LOCAL_IMPORT_ROOTS. A folder in git gets a worktree branch; otherwise DevAtlas works on a snapshot copy and you download a patch.</p></div>
             <div className="space-y-2">
+              <div className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Prepare on .NET Framework</div>
               {STEPS.map((s) => (
                 <label key={s.id} className="flex gap-2.5 rounded-lg border border-border p-2 text-[13px]">
                   <input type="checkbox" checked={steps.includes(s.id)} onChange={() => setSteps(toggle(steps, s.id))} className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" />
@@ -196,6 +229,22 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
                 ))}</div>
               )}
             </div>
+            <div className="space-y-2">
+              <div className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Convert to .NET 10 (side by side)</div>
+              {CONVERT_STEPS.map((s) => (
+                <label key={s.id} className="flex gap-2.5 rounded-lg border border-border p-2 text-[13px]">
+                  <input type="checkbox" checked={steps.includes(s.id)} onChange={() => setSteps(toggle(steps, s.id))} className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" />
+                  <span><span className="font-medium">{s.label}</span><span className="block text-[12px] text-muted-foreground">{s.text}</span></span>
+                </label>
+              ))}
+            </div>
+            {list.some((r) => r.commit && r.status !== "discarded") && (
+              <div><Label htmlFor="run-base">Start from</Label>
+                <select id="run-base" value={baseRun} onChange={(e) => setBaseRun(e.target.value)} className="h-9 w-full rounded-lg border border-input bg-background px-2 text-[13px]">
+                  <option value="">The folder as it is (last commit)</option>
+                  {list.filter((r) => r.commit && r.status !== "discarded").map((r) => <option key={r.id} value={r.id}>Branch {r.branch} ({r.steps.map((s) => STEP_LABEL[s]).join(", ")})</option>)}
+                </select></div>
+            )}
             <div className="flex flex-wrap gap-4 text-[13px]">
               <label className="flex items-center gap-2"><input type="checkbox" checked={build} onChange={(e) => setBuild(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />Build with dotnet build</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={tests} disabled={!build} onChange={(e) => setTests(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />Run tests</label>

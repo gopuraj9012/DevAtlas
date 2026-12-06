@@ -74,3 +74,20 @@ analysed with `--source-only`, which never runs any project code.
   StructureMap/Lamar, with service, implementation, lifetime, file and line.
 - `entry_points`: `Main`, top-level programs, `Startup`, `Global.asax`, hosted services, Azure Functions, WCF contracts, SignalR hubs,
   HTTP handlers/modules.
+
+## Convert to ASP.NET Core (`convert`)
+
+Used by the migration assistant on the `src.net10/` copy in a migration branch. It edits files in place.
+
+```powershell
+dotnet tools/DevAtlas.Analyzer/bin/Release/net10.0/devatlas-analyzer.dll convert C:\work\branch\src.net10 --rules mvc,webapi,config,httpcontext --api-route "api/{controller}/{id}" -o report.json
+```
+
+| Rule | What it does |
+|---|---|
+| `mvc` | `System.Web.Mvc` usings → `Microsoft.AspNetCore.Mvc`; `HttpNotFound`, `HttpStatusCodeResult`, `HttpPostedFileBase`, `Json(x, JsonRequestBehavior)`, `IsAjaxRequest`, `Request.QueryString`/`UserHostAddress`/`Cookies`; attributes `OutputCache`, `Bind(Include)`, `AcceptVerbs`, `ValidateInput`, `AllowHtml`, `ChildActionOnly`. |
+| `webapi` | `ApiController` → `ControllerBase` with `[ApiController]` and `[Route]` from `--api-route`; verb attributes from method names; `IHttpActionResult`, `Request.CreateResponse`, `InternalServerError`, `FromUri`, `RoutePrefix`, `ResponseType`. |
+| `config` | `ConfigurationManager.AppSettings[...]` / `ConnectionStrings[...]` → `AppConfig` (reads appsettings.json). |
+| `httpcontext` | `HttpContext.Current` → `HttpContextShim.Current`. |
+
+Where no safe rewrite exists (Session, `Server.MapPath`, `HttpResponseMessage`, `FormsAuthentication`, `BinaryFormatter` and so on) it inserts a `// TODO(DevAtlas):` line. The report lists `changes`, `todos`, `files`, `files_changed` and `lines`.

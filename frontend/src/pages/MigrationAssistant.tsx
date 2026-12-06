@@ -158,7 +158,7 @@ const STRATEGY: Record<string, { label: string; tone: "green" | "amber" | "red" 
   in_place: { label: "In place", tone: "green" }, strangler: { label: "Strangler", tone: "amber" }, rebuild: { label: "Rebuild", tone: "red" },
   done: { label: "Already modern", tone: "violet" }, undecided: { label: "Undecided", tone: "neutral" },
 };
-const KIND_LABEL: Record<string, string> = { entry_point: "Entry point", project_prep: "Prepare", project_convert: "Convert", manual: "Manual" };
+const KIND_LABEL: Record<string, string> = { entry_point: "Entry point", project_prep: "Prepare", project_convert: "Convert", manual: "Manual", build_fix: "Build fix" };
 const STATUS_TONE: Record<string, "green" | "amber" | "red" | "violet" | "neutral"> = { todo: "neutral", in_progress: "amber", in_review: "violet", done: "green", blocked: "red", wont_do: "neutral" };
 
 function ItemDialog({ item, canEdit, onClose }: { item: MigrationItem | null; canEdit: boolean; onClose: () => void }) {

@@ -343,3 +343,9 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - `POST /api/migration/runs/{id}/pull-request {title?}` (maintainer) → run with `pr_url`. Only `succeeded` runs in worktree mode with a GitHub origin (409 otherwise); 503 without GITHUB_TOKEN; 502 when the push or GitHub fails. Pushes the branch, opens a **draft** PR against the origin's default branch, sets linked items to `in_review` with `pr_url`. Idempotent once `pr_url` is set.
 - `POST /api/migration/runs/{id}/discard` (maintainer) → status `discarded`; removes the worktree and local branch (409 while running).
 - Runs still queued/running when the API starts are marked `failed`. Audit actions `migration.run_start`, `migration.run_discard`, `migration.pull_request`.
+
+## Migration assistant (phase 3: convert to .NET 10)
+
+- `POST /api/migration/plans/{id}/runs` also takes steps `scaffold|rewrite|build_fix` and `base_run_id?` (start from that run's branch; 400 when it has no commit or was discarded). Runs gain `kind: prepare|convert` and `base_branch`.
+- Convert runs add `net10 {net10_projects[{project, new_project, shape: web|worker|console|desktop|library, sdk, lines, skipped}], net10_targets[], smoke {ok, url, status, title?, error?} | null, todos[{file, line, text}], leftovers[{file, count, errors[{line, code, message}]}], rewrite_stats {files, files_changed, lines, rewrites, todos}}`. With `build_fix`, `build` comes from the fix loop and adds `rounds`; otherwise a convert run with `build: true` builds `net10_targets`.
+- Leftover build errors become work items `{kind: "build_fix", source: "build", estimate_days: min(3, 0.25 × errors), detail {file, errors[], codes[], run_id, branch}}`. Each convert run with `build_fix` replaces the open (`todo`) build items.

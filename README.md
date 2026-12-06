@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 2 of 6)
+### Migration assistant (phase 3 of 6)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -162,7 +162,15 @@ The **wave board** tracks status per item; click one for its details, owner, act
 
 DevAtlas never edits your folder. In a git repository it adds a **worktree** on a new branch `migration/<codebase>/<id>` under `MIGRATION_WORKSPACE`; a folder that is not in git is copied once to a snapshot repository there. It commits the changes, runs `dotnet build` (and `dotnet test` if asked), and shows the summary, the diff and the live log. From a run you can **download the patch**, **open a draft pull request** (git repositories with a GitHub origin; pushes the branch; needs `GITHUB_TOKEN` with Contents and Pull requests: write; linked work items move to In review) or **discard** it (removes the worktree and the local branch). Nothing is pushed until you choose Open pull request.
 
-The full plan (conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
+**Convert to .NET 10** (phase 3), in the same run dialog. These steps build a new .NET 10 project next to each old one, in `src.net10/` with the same folders, so both versions stay in the branch until the parity checks (phase 4) pass:
+
+- **Create the .NET 10 projects:** an SDK-style `net10.0` project per old project. Web apps get a `Program.cs` written from Global.asax, RouteConfig, WebApiConfig, FilterConfig and the DI set-up (Unity, Autofac, Simple Injector, Ninject), with forms or Windows authentication and session; `web.config` becomes `appsettings.json` and transforms become `appsettings.{Environment}.json`. **Secrets are never copied:** passwords, keys and tokens become `SET-IN-USER-SECRETS-OR-ENVIRONMENT`. Views keep their paths, and `@Styles.Render`/`@Scripts.Render` bundles become `<link>`/`<script>` tags. Static files go to `wwwroot/`. Windows services become Worker Services (`AddWindowsService`) that run the existing `ServiceBase` class. Packages are mapped (MVC, Web API, Optimization and client libraries dropped, EF6 kept on 6.5, `System.Data.SqlClient` to `Microsoft.Data.SqlClient`). Classic ASP and Web Forms (phase 5) and WCF (phase 6) are skipped.
+- **Rewrite MVC and Web API code:** Roslyn rewrites namespaces, action results (`HttpNotFound`, `HttpStatusCodeResult`, `Json(..., AllowGet)`), `Request` APIs, attributes (`OutputCache`, `Bind(Include)`, `AcceptVerbs`, `FromUri`, `RoutePrefix`, `ResponseType`), `ApiController` to `ControllerBase` with `[ApiController]`, routes and verbs, `HttpContext.Current` and `ConfigurationManager`. Where no safe rewrite exists it leaves a `// TODO(DevAtlas):` comment.
+- **Build, fix and try it:** builds the .NET 10 projects, applies rule fixes and builds again (up to 3 rounds). Errors left over become **Build fix** work items on the wave board, one per file. If it builds, DevAtlas starts the web app on a free local port and requests the home page. That shows the app starts, not that it behaves the same.
+
+**Start from** lets a convert run build on the branch of an earlier run (for example the preparation run).
+
+The full plan (parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
 
 ## Ask the codebase
 

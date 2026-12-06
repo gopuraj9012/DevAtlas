@@ -424,7 +424,7 @@ export interface MigrationPlan {
   baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
   created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number };
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -434,6 +434,15 @@ export interface MigrationRun {
   results: { step: RunStep; changed: string[]; notes: string[] }[];
   build: { ok: boolean; errors: string[]; error_count: number; seconds: number; targets: string[]; tests?: { ok: boolean; failed: number | null; passed: number | null } } | null;
   commit: string | null; stat?: string | null; files_changed?: number; diff?: string | null; diff_truncated?: boolean; log?: string | null;
+  kind?: "prepare" | "convert"; base_branch?: string | null;
+  net10?: {
+    net10_projects?: { project: string; new_project: string; shape: string; sdk: string; lines: number; skipped: boolean }[] | null;
+    net10_targets?: string[] | null;
+    smoke?: { ok: boolean; url: string; status: number | null; title?: string | null; error?: string } | null;
+    todos?: { file: string; line: number; text: string }[] | null;
+    leftovers?: { file: string; count: number; errors: { line: number; code: string; message: string }[] }[] | null;
+    rewrite_stats?: { files: number; files_changed: number; lines: number; rewrites: number; todos: number } | null;
+  } | null;
 }
 export interface MigrationStrategy {
   project: string; path: string; kind: string; framework: string; score: number | null; effort_days: number; strategy: "in_place" | "strangler" | "rebuild" | "done";
@@ -441,12 +450,13 @@ export interface MigrationStrategy {
   override?: string | null; override_note?: string | null;
 }
 export interface MigrationItem {
-  id: string; plan_id: string; title: string; kind: "entry_point" | "project_prep" | "project_convert" | "manual"; project?: string | null; entry_id?: string | null;
+  id: string; plan_id: string; title: string; kind: "entry_point" | "project_prep" | "project_convert" | "manual" | "build_fix"; project?: string | null; entry_id?: string | null;
   wave: number; strategy: "in_place" | "strangler" | "rebuild" | "undecided"; estimate_days?: number | null; actual_days?: number | null; owner?: string | null;
   status: "todo" | "in_progress" | "in_review" | "done" | "blocked" | "wont_do"; pr_url?: string | null; notes?: string | null; created_at: string | null; updated_at: string | null;
-  issue_url?: string | null; source?: "generated" | "manual"; recipe?: string | null;
+  issue_url?: string | null; source?: "generated" | "manual" | "build"; recipe?: string | null;
   detail?: { entry_kind?: string; route?: string; verbs?: string[]; auth?: string | null; auth_source?: string | null; handler?: string | null; view?: string | null;
-    file?: string | null; line?: number | null; touches?: string[]; prerequisites?: string[]; reasons?: string[]; target?: string; entry_points?: number };
+    file?: string | null; line?: number | null; touches?: string[]; prerequisites?: string[]; reasons?: string[]; target?: string; entry_points?: number;
+    errors?: { line: number; code: string; message: string }[]; codes?: string[]; run_id?: string; branch?: string };
 }
 export interface MigrationPortfolio {
   codebases: { codebase: string; name: string | null; project: string | null; mapped_at: string | null; engine: string; scored: boolean; score: number | null; band: MigrationBand | null;

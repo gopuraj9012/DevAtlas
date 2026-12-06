@@ -26,6 +26,7 @@ public static class Program
     public static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "fix") return Fixes.Run(args);   // code fixes for a migration branch (see Fixes.cs)
+        if (args.Length > 0 && args[0] == "convert") return Convert.Run(args);   // .NET 10 rewrites for src.net10 (see Convert.cs)
         string? input = null, output = null;
         bool sourceOnly = false, quiet = false, restore = false;
         int maxFiles = 20000;

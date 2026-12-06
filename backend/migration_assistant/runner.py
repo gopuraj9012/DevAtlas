@@ -20,11 +20,14 @@ import threading
 import time
 from pathlib import Path
 
-from . import convert, workspace
+from . import convert, net10, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes"]
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "build_fix"]
+NET10_STEPS = {"scaffold", "rewrite", "build_fix"}
+CONVERT_RULES = "mvc,webapi,config,httpcontext"
+MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
 MAX_LOG = 400_000
 MAX_DIFF = 400_000
@@ -78,8 +81,8 @@ def _copy_snapshot(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest, ignore=ignore, symlinks=False)
 
 
-def prepare(run_id: str, plan_key: str, source: Path, branch: str) -> dict:
-    """Create the run's worktree. Returns {mode, repo, worktree, prefix, base}."""
+def prepare(run_id: str, plan_key: str, source: Path, branch: str, start: str | None = None) -> dict:
+    """Create the run's worktree (from HEAD, or from branch `start`). Returns {mode, repo, worktree, prefix, base}."""
     ws = workspace.workspace_path() / plan_key
     ws.mkdir(parents=True, exist_ok=True)
     top = git_top(source)
@@ -101,9 +104,9 @@ def prepare(run_id: str, plan_key: str, source: Path, branch: str) -> dict:
             (repo / ".gitattributes").write_text("* -text\n", encoding="utf-8")
             _git(run_id, ["add", "-A"], repo)
             _git(run_id, ["commit", "-q", "-m", f"Baseline snapshot of {source.name}"], repo)
-    base = _git(run_id, ["rev-parse", "HEAD"], repo).stdout.strip()
+    base = _git(run_id, ["rev-parse", start or "HEAD"], repo).stdout.strip()
     wt = ws / run_id
-    _git(run_id, ["worktree", "add", "-b", branch, str(wt), "HEAD"], repo)
+    _git(run_id, ["worktree", "add", "-b", branch, str(wt), start or "HEAD"], repo)
     return {"mode": mode, "repo": str(repo), "worktree": str(wt), "prefix": prefix, "base": base}
 
 
@@ -130,8 +133,11 @@ def _files(root: Path) -> list[str]:
     return out
 
 
-def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps: list[str], rules: list[str], analyzer: tuple | None) -> list[dict]:
-    """projects: [{path (relative to the import root), kind, framework, family, library_ok}]"""
+def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps: list[str], rules: list[str], analyzer: tuple | None,
+                state: dict | None = None) -> list[dict]:
+    """projects: [{path (relative to the import root), kind, framework, family, library_ok}].
+    `state` collects what later stages need: net10 build targets, the build-fix result, leftover errors, the smoke test."""
+    state = state if state is not None else {}
     results = []
     base = wt / prefix if prefix else wt
     all_files = _files(base)
@@ -193,9 +199,203 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                     n = sum(1 for c in rep.get("changes", []) if c["rule"] == rule)
                     if n:
                         notes.append(f"{rule}: {n}")
+        elif step == "scaffold":
+            made = net10.scaffold(base, projects)
+            (base / net10.OUT_DIR).mkdir(exist_ok=True)
+            (base / net10.OUT_DIR / ".gitignore").write_text("bin/\nobj/\n", encoding="utf-8")
+            for r in made:
+                changed += r["files"]
+                notes += [f"{r['project']}: {n}" for n in r["notes"]]
+                r["_base"] = str(base)
+            state["net10_targets"] = net10.build_targets(made)
+            for r in made:
+                r.pop("_base", None)
+            state["net10_projects"] = [{k: r.get(k) for k in ("project", "new_project", "shape", "sdk", "lines", "skipped")} for r in made]
+            webapi = next((f for f in all_files if f.lower().endswith("app_start/webapiconfig.cs")), None)
+            state["api_route"] = net10.parse_api_route((base / webapi).read_text(encoding="utf-8-sig", errors="replace")) if webapi else None
+            notes.insert(0, f"{sum(1 for r in made if not r['skipped'])} .NET 10 project(s) created in {net10.OUT_DIR}/ next to the old ones.")
+        elif step == "rewrite":
+            target = base / net10.OUT_DIR
+            if analyzer is None:
+                notes.append("Roslyn analyzer is not built; MVC and Web API rewrites skipped.")
+            elif not target.is_dir():
+                notes.append(f"No {net10.OUT_DIR}/ folder: run the scaffold step first.")
+            else:
+                api_route = state.get("api_route")
+                if api_route is None:
+                    webapi = next((f for f in all_files if f.lower().endswith("app_start/webapiconfig.cs")), None)
+                    api_route = net10.parse_api_route((base / webapi).read_text(encoding="utf-8-sig", errors="replace")) if webapi else None
+                with tempfile.TemporaryDirectory() as td:
+                    out = Path(td) / "convert.json"
+                    _cmd(run_id, [*analyzer, "convert", str(target), "--rules", CONVERT_RULES, *(["--api-route", api_route] if api_route else []), "-o", str(out)], wt, timeout=900)
+                    rep = json.loads(out.read_text(encoding="utf-8"))
+                changed += [f"{net10.OUT_DIR}/{c['file']}" for c in rep.get("changes", [])]
+                by_rule: dict[str, int] = {}
+                for c in rep.get("changes", []):
+                    by_rule[c["rule"]] = by_rule.get(c["rule"], 0) + 1
+                notes.append(f"{len(rep.get('changes', []))} rewrites in {rep.get('files_changed', 0)} of {rep.get('files', 0)} files: "
+                             + ", ".join(f"{k} {v}" for k, v in sorted(by_rule.items())))
+                todos = rep.get("todos", [])
+                if todos:
+                    notes.append(f"{len(todos)} TODO(DevAtlas) comments where a safe rewrite was not possible.")
+                state["todos"] = [{"file": f"{net10.OUT_DIR}/{t['file']}", "line": t["line"], "text": t["after"]} for t in todos[:300]]
+                state["rewrite_stats"] = {"files": rep.get("files", 0), "files_changed": rep.get("files_changed", 0), "lines": rep.get("lines", 0),
+                                          "rewrites": len(rep.get("changes", [])), "todos": len(todos)}
+        elif step == "build_fix":
+            targets = state.get("net10_targets") or [str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))] if (base / net10.OUT_DIR).is_dir() else []
+            if not targets:
+                notes.append(f"No {net10.OUT_DIR}/ projects to build: run the scaffold step first.")
+            else:
+                res = build_fix_loop(run_id, wt, base, targets)
+                changed += res["fixed_files"]
+                notes += res["notes"]
+                state["build"] = res["build"]
+                state["leftovers"] = res["leftovers"]
+                if res["build"]["ok"]:
+                    web = [t for t in targets if any(pp.get("new_project") == t and pp.get("shape") == "web" for pp in state.get("net10_projects", []))]
+                    if web:
+                        state["smoke"] = smoke_test(run_id, wt, base / web[0])
+                        s = state["smoke"]
+                        notes.append(f"Started {web[0]} on .NET 10: GET / answered {s.get('status') or 'nothing'}" + (f" ({s['title']})" if s.get("title") else "") + ".")
         results.append({"step": step, "changed": sorted(set(changed))[:300], "notes": notes[:100]})
         _log(run_id, f"   {len(set(changed))} file(s) changed")
     return results
+
+
+ERROR_RX = re.compile(r"^\s*(?P<file>[^\r\n(]+?)\((?P<line>\d+),(?P<col>\d+)\):\s*error\s+(?P<code>[A-Z]+\d+):\s*(?P<msg>.*?)(?:\s+\[[^\]]+\])?\s*$", re.M)
+
+
+def parse_errors(output: str, base: Path) -> list[dict]:
+    seen, out = set(), []
+    for m in ERROR_RX.finditer(output):
+        f = m.group("file").strip()
+        try:
+            rel = os.path.relpath(f, base).replace("\\", "/")
+        except ValueError:
+            rel = f
+        key = (rel, m.group("line"), m.group("code"), m.group("msg"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"file": rel, "line": int(m.group("line")), "code": m.group("code"), "message": m.group("msg")[:300]})
+    return out
+
+
+def _fix_error(base: Path, err: dict) -> bool:
+    """Rule fixes for errors the rewriters leave behind. Returns True when a file changed."""
+    path = base / err["file"]
+    if not path.is_file() or not err["file"].startswith(net10.OUT_DIR + "/"):
+        return False
+    text, fmt = _read(path)
+    lines = text.split("\n")
+    i = err["line"] - 1
+    if not 0 <= i < len(lines):
+        return False
+    line = lines[i]
+    # a using of a namespace that does not exist on .NET 10 (System.Web.*, an old package): drop it
+    if err["code"] in ("CS0234", "CS0246") and re.match(r"^\s*using\s+[\w.]+\s*;\s*$", line.rstrip("\r")):
+        del lines[i]
+        _write(path, "\n".join(lines), fmt)
+        return True
+    # `using static` / alias of a missing namespace
+    if err["code"] in ("CS0234", "CS0246") and re.match(r"^\s*using\s+(static\s+)?[\w.]+\s*=?.*;\s*$", line.rstrip("\r")) and "System.Web" in line:
+        del lines[i]
+        _write(path, "\n".join(lines), fmt)
+        return True
+    return False
+
+
+def build_fix_loop(run_id: str, wt: Path, base: Path, targets: list[str]) -> dict:
+    """3.9: build, fix what the rules know, build again (up to MAX_FIX_ROUNDS); what is left is reported for work items."""
+    fixed_files: set[str] = set()
+    notes: list[str] = []
+    errors: list[dict] = []
+    result: dict = {}
+    for round_no in range(1, MAX_FIX_ROUNDS + 1):
+        _log(run_id, f"-- build round {round_no}")
+        t0 = time.time()
+        outs, ok = [], True
+        for t in targets:
+            p = _cmd(run_id, ["dotnet", "build", str(base / t), "-nologo", "-v", "q", "-clp:NoSummary;ErrorsOnly", "-p:RunAnalyzers=false"], wt, timeout=1500, check=False)
+            outs.append(p.stdout + p.stderr)
+            ok = ok and p.returncode == 0
+        errors = parse_errors("\n".join(outs), base)
+        result = {"ok": ok, "errors": [f"{e['file']}({e['line']}): {e['code']}: {e['message']}" for e in errors][:60], "error_count": len(errors),
+                  "seconds": round(time.time() - t0, 1), "targets": targets, "rounds": round_no}
+        if ok or not errors:
+            break
+        changed_now = {e["file"] for e in sorted(errors, key=lambda e: -e["line"]) if _fix_error(base, e)}
+        if not changed_now:
+            break
+        fixed_files |= changed_now
+        notes.append(f"Round {round_no}: rule fixes in {len(changed_now)} file(s) ({len(errors)} errors before).")
+    if result.get("ok"):
+        notes.append(f"Builds on .NET 10 after {result['rounds']} round(s).")
+    else:
+        notes.append(f"{len(errors)} build error(s) left after {result.get('rounds', 0)} round(s): they become work items.")
+    leftovers: dict[str, dict] = {}
+    for e in errors:
+        g = leftovers.setdefault(e["file"], {"file": e["file"], "errors": []})
+        if len(g["errors"]) < 25:
+            g["errors"].append({"line": e["line"], "code": e["code"], "message": e["message"]})
+        g["count"] = g.get("count", 0) + 1
+    return {"build": result, "leftovers": list(leftovers.values())[:200], "fixed_files": sorted(fixed_files), "notes": notes}
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def smoke_test(run_id: str, wt: Path, project: Path, timeout: int = 60) -> dict:
+    """Start the converted web app (Development, a free localhost port), GET /, stop it. Proves it runs, not that it behaves the same."""
+    import urllib.error
+    import urllib.request
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}/"
+    env = {**os.environ, "ASPNETCORE_ENVIRONMENT": "Development", "DOTNET_NOLOGO": "1"}
+    _log(run_id, f"$ dotnet run --no-build --project {project.name} --urls {url}")
+    try:
+        proc = subprocess.Popen(["dotnet", "run", "--no-build", "--project", str(project), "--urls", url], cwd=str(project.parent), env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    except OSError as e:
+        return {"ok": False, "url": url, "error": str(e)}
+    result: dict = {"ok": False, "url": url, "status": None}
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline and proc.poll() is None:
+            try:
+                with urllib.request.urlopen(url, timeout=5) as r:
+                    body = r.read(20000).decode("utf-8", "replace")
+                    result.update(status=r.status, ok=200 <= r.status < 400)
+            except urllib.error.HTTPError as e:
+                body = e.read(20000).decode("utf-8", "replace")
+                result.update(status=e.code, ok=False)
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+                time.sleep(1)
+                continue
+            m = re.search(r"<title>(.*?)</title>", body, re.S | re.I)
+            result["title"] = re.sub(r"\s+", " ", m.group(1)).strip()[:120] if m else None
+            break
+        if result["status"] is None:
+            result["error"] = "the app exited early" if proc.poll() is not None else f"no answer within {timeout}s"
+    finally:
+        if proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                proc.kill()
+        try:
+            out, _ = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out = ""
+        for line in (out or "").splitlines()[-30:]:
+            if line.strip():
+                _log(run_id, "  " + line)
+    _log(run_id, f"   GET / -> {result.get('status')}")
+    return result
 
 
 def build(run_id: str, wt: Path, prefix: str, target: str | None, tests: bool) -> dict:

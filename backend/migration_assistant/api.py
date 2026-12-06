@@ -379,12 +379,21 @@ def build_router(ctx: Context) -> APIRouter:
         if not projects:
             raise HTTPException(400, "None of the chosen work items belong to a .NET project.")
         sln = next((f for f in sorted(os.listdir(src)) if f.lower().endswith((".sln", ".slnx"))), None)
+        start = None
+        if body.base_run_id:
+            base_run = await db.transformation_runs.find_one({"_id": oid(body.base_run_id, "run"), "plan_id": p["_id"]})
+            if not base_run or not base_run.get("commit") or base_run.get("status") == "discarded":
+                raise HTTPException(400, "The base run has no branch to start from (it made no changes or was discarded).")
+            start = base_run["branch"]
+        converting = bool(runner.NET10_STEPS & set(body.steps))
+        wave_of = {s["path"]: s.get("wave") for s in strategies}
         run_key = secrets.token_hex(4)
         plan_key = re.sub(r"[^a-z0-9-]+", "-", p["codebase"].lower()).strip("-") or "plan"
         branch = f"migration/{plan_key}/{run_key}"
         doc = {"plan_id": p["_id"], "status": "queued", "steps": body.steps, "rules": body.rules if "code_fixes" in body.steps else [], "source_path": str(src),
                "branch": branch, "projects": [x["path"] for x in projects], "item_ids": [str(i["_id"]) for i in items], "build_requested": body.build,
-               "tests_requested": body.tests, "started_at": ctx.now(), "started_by": user["name"], "results": [], "build": None, "commit": None}
+               "tests_requested": body.tests, "started_at": ctx.now(), "started_by": user["name"], "results": [], "build": None, "commit": None,
+               "kind": "convert" if converting else "prepare", "base_branch": start}
         res = await db.transformation_runs.insert_one(doc)
         rid = str(res.inserted_id)
         runner.LIVE[rid] = []
@@ -398,20 +407,32 @@ def build_router(ctx: Context) -> APIRouter:
 
         def job() -> dict:
             out: dict = {"status": "running"}
+            state: dict = {}
             try:
-                info = runner.prepare(rid, plan_key, src, branch)
+                info = runner.prepare(rid, plan_key, src, branch, start)
                 out["workspace"] = info
                 wt = Path(info["worktree"])
-                out["results"] = runner.apply_steps(rid, wt, info["prefix"], projects, body.steps, body.rules, analyzer)
+                out["results"] = runner.apply_steps(rid, wt, info["prefix"], projects, body.steps, body.rules, analyzer, state)
                 summary = "; ".join(f"{r['step']}: {len(r['changed'])} files" for r in out["results"])
-                out["commit"] = runner.commit(rid, wt, f"DevAtlas: prepare for .NET 10 ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
-                if body.build:
+                title = "convert to .NET 10" if converting else "prepare for .NET 10"
+                out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
+                if converting:
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats")}
+                if "build_fix" in body.steps and state.get("build"):
+                    out["build"] = state["build"]
+                elif converting and body.build and state.get("net10_targets"):
+                    builds = [runner.build(rid, wt, info["prefix"], t, body.tests) for t in state["net10_targets"]]
+                    out["build"] = {"ok": all(b["ok"] for b in builds), "errors": [e for b in builds for e in b["errors"]][:60],
+                                    "error_count": sum(b["error_count"] for b in builds), "seconds": round(sum(b["seconds"] for b in builds), 1),
+                                    "targets": state["net10_targets"]}
+                elif body.build:
                     targets = [sln] if sln else [x["path"] for x in projects]
                     builds = [runner.build(rid, wt, info["prefix"], t, body.tests) for t in targets]
                     out["build"] = {"ok": all(b["ok"] for b in builds), "errors": [e for b in builds for e in b["errors"]][:60],
                                     "error_count": sum(b["error_count"] for b in builds), "seconds": round(sum(b["seconds"] for b in builds), 1),
                                     "targets": targets, **({"tests": builds[0].get("tests")} if body.tests else {})}
-                out["status"] = "succeeded" if (out["commit"] or {}).get("commit") and (not body.build or out["build"]["ok"]) else \
+                built_ok = (out.get("build") or {}).get("ok", True) if (body.build or "build_fix" in body.steps) else True
+                out["status"] = "succeeded" if (out["commit"] or {}).get("commit") and built_ok else \
                     "no_changes" if not (out["commit"] or {}).get("commit") else "build_failed"
             except runner.RunError as e:
                 out["status"], out["error"] = "failed", str(e)
@@ -431,11 +452,32 @@ def build_router(ctx: Context) -> APIRouter:
                 "diff_truncated": commit.get("diff_truncated", False), "log": log[-runner.MAX_LOG:], "finished_at": ctx.now()}})
             if out.get("status") in ("succeeded", "build_failed") and items:
                 await db.migration_items.update_many({"_id": {"$in": [i["_id"] for i in items]}, "status": "todo"}, {"$set": {"status": "in_progress", "updated_at": ctx.now()}})
+            leftovers = (out.get("net10") or {}).get("leftovers")
+            if leftovers is not None:
+                await build_items(p, rid, branch, leftovers, wave_of, user)
 
         task = asyncio.create_task(background())
         RUN_TASKS.add(task)
         task.add_done_callback(RUN_TASKS.discard)
         return run_out({**doc, "_id": res.inserted_id})
+
+    async def build_items(p: dict, rid: str, branch: str, leftovers: list[dict], wave_of: dict, user: dict) -> None:
+        """3.9: build errors the rules could not fix become work items (one per file); earlier ones still to do are replaced."""
+        db = ctx.get_db()
+        await db.migration_items.delete_many({"plan_id": p["_id"], "source": "build", "status": "todo"})
+        stamp = ctx.now()
+        docs = []
+        for g in leftovers:
+            rel = g["file"].split("/", 1)[1] if g["file"].startswith("src.net10/") else g["file"]
+            project = next((path for path in wave_of if rel.startswith(path.rsplit("/", 1)[0] + "/")), None)
+            codes = sorted({e["code"] for e in g["errors"]})
+            docs.append({"plan_id": p["_id"], "title": f"Fix .NET 10 build: {rel} ({g.get('count', len(g['errors']))} errors)", "kind": "build_fix", "project": project,
+                         "entry_id": None, "wave": wave_of.get(project) or 1, "strategy": "in_place", "estimate_days": min(3.0, 0.25 * g.get("count", 1)),
+                         "status": "todo", "owner": None, "notes": None, "actual_days": None, "pr_url": None, "issue_url": None, "source": "build", "recipe": None,
+                         "detail": {"file": g["file"], "errors": g["errors"], "codes": codes, "run_id": rid, "branch": branch},
+                         "created_at": stamp, "created_by": user["name"], "updated_at": stamp, "updated_by": user["name"]})
+        if docs:
+            await db.migration_items.insert_many(docs)
 
     @router.get("/runs/{run_id}")
     async def get_run(run_id: str):
