@@ -74,14 +74,14 @@ def test_portfolio_and_plans(client, maintainer, member, mapped, db):
     items = client.get(f"/api/migration/plans/{pid}/items", **{H: member[H]}).json()
     assert [i["title"] for i in items] == ["Port HomeController"]
     got = client.get(f"/api/migration/plans/{pid}", **{H: member[H]}).json()
-    assert got["counts"] == {"items": 1, "done": 0, "runs": 0, "parity": 0}
+    assert got["counts"] == {"items": 1, "done": 0, "runs": 0, "parity": 0, "recordings": 0}
     assert client.get(f"/api/migration/plans/{pid}/runs", **{H: member[H]}).json() == []
     assert client.get(f"/api/migration/plans/{pid}/parity", **{H: member[H]}).json() == []
     assert client.patch(f"/api/migration/plans/{pid}", json={"status": "active"}, **{H: maintainer[H]}).json()["status"] == "active"
     assert client.get("/api/migration/plans/not-an-id", **{H: member[H]}).status_code == 404
 
     d = client.delete(f"/api/migration/plans/{pid}", **{H: maintainer[H]})
-    assert d.json() == {"deleted": True, "items": 1, "runs": 0, "parity": 0}
+    assert d.json() == {"deleted": True, "items": 1, "runs": 0, "parity": 0, "recordings": 0}
     assert db.migration_items.count_documents({}) == 0
 
 

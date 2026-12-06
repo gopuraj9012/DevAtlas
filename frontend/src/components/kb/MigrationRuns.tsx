@@ -19,6 +19,7 @@ const STEPS: { id: RunStep; label: string; text: string }[] = [
 const CONVERT_STEPS: { id: RunStep; label: string; text: string }[] = [
   { id: "scaffold", label: "Create the .NET 10 projects", text: "A .NET 10 project per old project in src.net10/, same folders: Program.cs from Global.asax and App_Start, appsettings.json from web.config (secrets replaced by placeholders), views with bundles turned into tags, static files in wwwroot, packages mapped. The old projects stay as they are." },
   { id: "rewrite", label: "Rewrite MVC and Web API code", text: "Roslyn rewrites in src.net10/: namespaces, action results, Request APIs, attributes, ApiController to ControllerBase with routes and verbs, ConfigurationManager and HttpContext.Current. TODO comments where a safe rewrite isn't possible." },
+  { id: "recorder", label: "Add the request recorder", text: "Recorder middleware in each .NET 10 web app (off until DevAtlas:Recorder:Enabled is true) and a YARP proxy in src.net10/DevAtlas.Recorder that records traffic to the old app. Both mask personal data with the plan's rules and write parity-recordings/*.jsonl to import below." },
   { id: "build_fix", label: "Build, fix and try it", text: "Builds the .NET 10 projects, applies rule fixes and builds again. Errors left over become work items. If it builds, DevAtlas starts the web app and requests the home page." },
 ];
 const ALL_STEPS = [...STEPS, ...CONVERT_STEPS];
@@ -73,6 +74,7 @@ function Net10Summary({ r }: { r: MigrationRun }) {
         <p className="text-[12.5px]"><Pill tone={n.smoke.ok ? "green" : "red"}>{n.smoke.ok ? "runs" : "did not start"}</Pill>{" "}
           GET / answered {n.smoke.status ?? "nothing"}{n.smoke.title ? ` ("${n.smoke.title}")` : ""}{n.smoke.error ? `: ${n.smoke.error}` : ""}. This shows it starts, not that it behaves the same: the parity checks in phase 4 do that.</p>
       )}
+      {n.recorder && <p className="text-[12.5px] text-muted-foreground">Request recorder: <span className="font-mono">{n.recorder.proxy}</span> in front of {n.recorder.old_url ?? "the old app (set its address in appsettings.json)"}; middleware in {n.recorder.web_projects.length} .NET 10 web project(s).</p>}
       {(n.leftovers ?? []).length > 0 && (
         <details><summary className="cursor-pointer text-[12.5px]">{n.leftovers!.reduce((k, g) => k + g.count, 0)} build errors left, in {n.leftovers!.length} files (now work items on the wave board)</summary>
           <ul className="mt-1 max-h-[200px] overflow-auto pl-4 font-mono text-[11.5px]">{n.leftovers!.flatMap((g) => g.errors.map((e, i) => <li key={g.file + i}>{g.file}({e.line}): {e.code} {e.message}</li>))}</ul></details>

@@ -22,9 +22,9 @@ from pathlib import Path
 
 import httpx
 
-from . import planner, runner, workspace
+from . import planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, PullRequestIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -74,7 +74,8 @@ def build_router(ctx: Context) -> APIRouter:
             "generated_at": ctx.iso(p.get("generated_at")), "plan_summary": p.get("plan_summary"),
             "source_path": p.get("source_path"), "baseline": p.get("baseline"), "created_at": ctx.iso(p.get("created_at")), "created_by": p.get("created_by"),
             "updated_at": ctx.iso(p.get("updated_at")), "updated_by": p.get("updated_by"),
-            "counts": counts or {"items": 0, "done": 0, "runs": 0, "parity": 0},
+            "recorder": recorder.clean_rules(p.get("recorder")),
+            "counts": counts or {"items": 0, "done": 0, "runs": 0, "parity": 0, "recordings": 0},
         }
 
     def item_out(i: dict) -> dict:
@@ -93,7 +94,8 @@ def build_router(ctx: Context) -> APIRouter:
         return {"items": await db.migration_items.count_documents({"plan_id": plan_id}),
                 "done": await db.migration_items.count_documents({"plan_id": plan_id, "status": "done"}),
                 "runs": await db.transformation_runs.count_documents({"plan_id": plan_id}),
-                "parity": await db.parity_results.count_documents({"plan_id": plan_id})}
+                "parity": await db.parity_results.count_documents({"plan_id": plan_id}),
+                "recordings": await db.parity_recordings.count_documents({"plan_id": plan_id})}
 
     # ---------------------------------------------------------------- readiness of this machine
 
@@ -185,7 +187,8 @@ def build_router(ctx: Context) -> APIRouter:
         db = ctx.get_db()
         removed = {"items": (await db.migration_items.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "runs": (await db.transformation_runs.delete_many({"plan_id": p["_id"]})).deleted_count,
-                   "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count}
+                   "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count,
+                   "recordings": (await db.parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count}
         await db.migration_plans.delete_one({"_id": p["_id"]})
         await ctx.audit(user, "migration.plan_delete", p["name"], {"codebase": p["codebase"], **removed})
         return {"deleted": True, **removed}
@@ -365,6 +368,7 @@ def build_router(ctx: Context) -> APIRouter:
         if await db.transformation_runs.find_one({"plan_id": p["_id"], "status": {"$in": ["queued", "running"]}}):
             raise HTTPException(409, "A run is already in progress for this plan.")
         src = check_source(body.source_path)
+        body.steps = [s for s in runner.STEPS if s in body.steps]   # always in pipeline order
         strategies = list((p.get("strategies") or {}).values())
         items = []
         if body.item_ids:
@@ -407,7 +411,7 @@ def build_router(ctx: Context) -> APIRouter:
 
         def job() -> dict:
             out: dict = {"status": "running"}
-            state: dict = {}
+            state: dict = {"recorder_rules": p.get("recorder")}
             try:
                 info = runner.prepare(rid, plan_key, src, branch, start)
                 out["workspace"] = info
@@ -417,7 +421,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):
@@ -544,6 +548,152 @@ def build_router(ctx: Context) -> APIRouter:
                                                            {"$set": {"status": "in_review", "pr_url": url, "updated_at": ctx.now(), "updated_by": user["name"]}})
         await ctx.audit(user, "migration.pull_request", r["branch"], {"run": run_id, "url": url})
         return run_out(await load_run(run_id))
+
+    # ---------------------------------------------------------------- 4.1 request recorder: mask rules, import, entry points
+
+    @router.get("/plans/{plan_id}/recorder")
+    async def get_recorder(plan_id: str):
+        await enabled()
+        p = await load_plan(plan_id)
+        return {"rules": recorder.clean_rules(p.get("recorder")), "defaults": recorder.DEFAULT_RULES}
+
+    @router.put("/plans/{plan_id}/recorder")
+    async def set_recorder(plan_id: str, body: RecorderRules, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        rules = recorder.clean_rules(body.model_dump())
+        for pat in rules["mask_patterns"]:
+            try:
+                re.compile(pat)
+            except re.error as e:
+                raise HTTPException(400, f"Pattern {pat!r} is not a valid regular expression: {e}.")
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {"recorder": rules, "updated_at": ctx.now(), "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.recorder_rules", p["name"], {k: len(v) for k, v in rules.items()})
+        return {"rules": rules, "defaults": recorder.DEFAULT_RULES}
+
+    async def plan_entries(p: dict) -> list[dict]:
+        return [{"entry_id": i["entry_id"], "label": i["title"].split(" (")[0], "route": (i.get("detail") or {}).get("route") or "",
+                 "verbs": (i.get("detail") or {}).get("verbs") or []}
+                async for i in ctx.get_db().migration_items.find({"plan_id": p["_id"], "kind": "entry_point", "entry_id": {"$ne": None}},
+                                                                 {"entry_id": 1, "title": 1, "detail.route": 1, "detail.verbs": 1})]
+
+    async def learned_paths(p: dict) -> dict:
+        """(method, path) -> entry id, from new-app recordings matched by their route values: lets old-app recordings of '/'
+        (served by a default route) find their entry point."""
+        out: dict = {}
+        async for r in ctx.get_db().parity_recordings.find({"plan_id": p["_id"], "side": "new", "matched_by": "route_values"}, {"method": 1, "path": 1, "entry_id": 1}):
+            out.setdefault((r["method"].upper(), r["path"].rstrip("/").lower() or "/"), r["entry_id"])
+        return out
+
+    @router.post("/plans/{plan_id}/recordings")
+    async def import_recordings(plan_id: str, body: RecordingsIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        db = ctx.get_db()
+        recs, problems = recorder.parse_lines(body.content)
+        if not recs:
+            raise HTTPException(400, "No DevAtlas recordings in that file. " + "; ".join(problems[:3]))
+        masker = recorder.Masker(p.get("recorder"))
+        entries = await plan_entries(p)
+        labels = {e["entry_id"]: e["label"] for e in entries}
+        match = recorder.build_matcher(entries)
+        stamp = ctx.now()
+        batch = secrets.token_hex(6)
+        cleaned = [recorder.clean_record(r, masker) for r in recs]
+        # new-app lines first, so the paths they teach are known when old-app lines are matched
+        cleaned.sort(key=lambda r: 0 if r["side"] == "new" else 1)
+        learned = await learned_paths(p)
+        imported = duplicates = 0
+        for r in cleaned:
+            if r["rid"] and await db.parity_recordings.find_one({"plan_id": p["_id"], "rid": r["rid"]}, {"_id": 1}):
+                duplicates += 1
+                continue
+            entry_id, how = match(r, learned)
+            if how == "route_values":
+                learned.setdefault((r["method"], r["path"].rstrip("/").lower() or "/"), entry_id)
+            await db.parity_recordings.insert_one({**r, "plan_id": p["_id"], "entry_id": entry_id, "entry_label": labels.get(entry_id), "matched_by": how,
+                                                   "batch": batch, "file_name": body.file_name, "imported_at": stamp, "imported_by": user["name"]})
+            imported += 1
+        # recordings imported earlier without an entry point may match now
+        rematched = 0
+        async for r in db.parity_recordings.find({"plan_id": p["_id"], "entry_id": None}, {"method": 1, "path": 1, "route": 1, "side": 1}):
+            entry_id, how = match(r, learned)
+            if entry_id:
+                await db.parity_recordings.update_one({"_id": r["_id"]}, {"$set": {"entry_id": entry_id, "entry_label": labels.get(entry_id), "matched_by": how}})
+                rematched += 1
+        sides = {s: sum(1 for r in cleaned if r["side"] == s) for s in recorder.SIDES}
+        await ctx.audit(user, "migration.recordings_import", p["name"], {"imported": imported, "duplicates": duplicates, "file": body.file_name, **sides})
+        return {"imported": imported, "duplicates": duplicates, "skipped": len(problems), "problems": problems[:20], "rematched": rematched,
+                "sides": sides, "summary": await recording_summary(p)}
+
+    async def recording_summary(p: dict) -> dict:
+        db = ctx.get_db()
+        entries = await plan_entries(p)
+        rows: dict = {e["entry_id"]: {"entry_id": e["entry_id"], "label": e["label"], "route": e["route"], "old": 0, "new": 0, "statuses": {"old": {}, "new": {}},
+                                      "last_at": None} for e in entries}
+        pipeline = [{"$match": {"plan_id": p["_id"]}},
+                    {"$group": {"_id": {"e": "$entry_id", "s": "$side", "st": "$status"}, "n": {"$sum": 1}, "last": {"$max": "$at"}}}]
+        unmatched = {"old": 0, "new": 0}
+        total = 0
+        async for g in db.parity_recordings.aggregate(pipeline):
+            e, s, st, n = g["_id"].get("e"), g["_id"]["s"], g["_id"].get("st"), g["n"]
+            total += n
+            if e is None or e not in rows:
+                unmatched[s] = unmatched.get(s, 0) + n
+                continue
+            row = rows[e]
+            row[s] += n
+            row["statuses"][s][str(st)] = row["statuses"][s].get(str(st), 0) + n
+            row["last_at"] = max(filter(None, [row["last_at"], g.get("last")]), default=None)
+        out = sorted(rows.values(), key=lambda r: (-(r["old"] + r["new"]), r["label"]))
+        covered = sum(1 for r in out if r["old"] and r["new"])
+        return {"total": total, "entries": out, "unmatched": unmatched, "entry_points": len(out), "covered_both": covered,
+                "recorded_any": sum(1 for r in out if r["old"] or r["new"])}
+
+    @router.get("/plans/{plan_id}/recordings/summary")
+    async def get_recording_summary(plan_id: str):
+        await enabled()
+        return await recording_summary(await load_plan(plan_id))
+
+    def recording_out(r: dict, full: bool) -> dict:
+        out = {k: v for k, v in r.items() if k not in ("_id", "plan_id", "request", "response")}
+        out.update({"id": str(r["_id"]), "imported_at": ctx.iso(r.get("imported_at"))})
+        if full:
+            out["request"], out["response"] = r.get("request"), r.get("response")
+        else:
+            out["response_size"] = (r.get("response") or {}).get("size")
+            out["response_type"] = (r.get("response") or {}).get("content_type")
+        return out
+
+    @router.get("/plans/{plan_id}/recordings")
+    async def list_recordings(plan_id: str, entry_id: str | None = None, side: str | None = None, unmatched: bool = False, limit: int = 100):
+        await enabled()
+        p = await load_plan(plan_id)
+        q: dict = {"plan_id": p["_id"]}
+        if unmatched:
+            q["entry_id"] = None
+        elif entry_id:
+            q["entry_id"] = entry_id
+        if side in recorder.SIDES:
+            q["side"] = side
+        cur = ctx.get_db().parity_recordings.find(q, {"request.body": 0, "response.body": 0}).sort("at", -1).limit(max(1, min(limit, 500)))
+        return [recording_out(r, False) async for r in cur]
+
+    @router.get("/recordings/{recording_id}")
+    async def get_recording(recording_id: str):
+        await enabled()
+        r = await ctx.get_db().parity_recordings.find_one({"_id": oid(recording_id, "recording")})
+        if not r:
+            raise HTTPException(404, "That recording does not exist.")
+        return recording_out(r, True)
+
+    @router.delete("/plans/{plan_id}/recordings")
+    async def clear_recordings(plan_id: str, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        n = (await ctx.get_db().parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count
+        await ctx.audit(user, "migration.recordings_clear", p["name"], {"removed": n})
+        return {"removed": n}
 
     @router.get("/plans/{plan_id}/parity")
     async def list_parity(plan_id: str):

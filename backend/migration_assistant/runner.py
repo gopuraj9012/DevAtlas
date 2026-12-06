@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import convert, net10, workspace
+from . import convert, net10, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "build_fix"]
-NET10_STEPS = {"scaffold", "rewrite", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "build_fix"]
+NET10_STEPS = {"scaffold", "rewrite", "recorder", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -241,6 +241,15 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                 state["todos"] = [{"file": f"{net10.OUT_DIR}/{t['file']}", "line": t["line"], "text": t["after"]} for t in todos[:300]]
                 state["rewrite_stats"] = {"files": rep.get("files", 0), "files_changed": rep.get("files_changed", 0), "lines": rep.get("lines", 0),
                                           "rewrites": len(rep.get("changes", [])), "todos": len(todos)}
+        elif step == "recorder":
+            ch, nt, targets = recorder.add_recorder(base, projects, state.get("recorder_rules"))
+            changed += ch
+            notes += nt
+            if targets:
+                known = state.get("net10_targets") or [t for t in targets if not t.endswith(recorder.RECORDER_DIR + ".csproj")]
+                state["net10_targets"] = list(dict.fromkeys(known + [t for t in targets if t.endswith(recorder.RECORDER_DIR + ".csproj")]))
+                state["recorder"] = {"proxy": f"{net10.OUT_DIR}/{recorder.RECORDER_DIR}", "old_url": recorder.old_app_url(base, projects),
+                                     "web_projects": [t for t in targets if not t.endswith(recorder.RECORDER_DIR + ".csproj")]}
         elif step == "build_fix":
             targets = state.get("net10_targets") or [str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))] if (base / net10.OUT_DIR).is_dir() else []
             if not targets:

@@ -6,6 +6,7 @@ import { CheckCircle2, CircleAlert, ClipboardList, Download, FolderGit2, Gauge, 
 import { api, download, type DependencyGraphData, type MigrationItem, type MigrationPlan, type MigrationPortfolio, type MigrationStatus } from "@/lib/api";
 import { DependencyGraph } from "@/components/kb/DependencyGraph";
 import { MigrationRuns } from "@/components/kb/MigrationRuns";
+import { ParityRecordings } from "@/components/kb/ParityRecordings";
 import { useAuth } from "@/lib/auth";
 import { cn, timeAgo } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
@@ -316,6 +317,7 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
           </Card>
           {deps.data?.summary && deps.data.nodes.length > 1 && <DependencyGraph g={deps.data} />}
           <MigrationRuns key={p.id} plan={p} canEdit={canEdit} />
+          <ParityRecordings key={`rec-${p.id}`} plan={p} canEdit={canEdit} />
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">Wave board</h2>

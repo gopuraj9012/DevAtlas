@@ -3,6 +3,7 @@
   migration_plans       one plan per codebase migration (target, waves, strategy per project)
   migration_items       one work item per entry point or per project preparation step
   transformation_runs   one run of the runner on a branch (rules applied, AI pages, build and test result)
+  parity_recordings     one recorded request/response pair (old app through the YARP recorder, or new app), masked
   parity_results        one replay of a route against old and new (differences in response and SQL)
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ COLLECTIONS = {
     "migration_items": [[("plan_id", 1), ("wave", 1), ("status", 1)], [("plan_id", 1), ("entry_id", 1)]],
     "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
     "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)]],
+    "parity_recordings": [[("plan_id", 1), ("entry_id", 1), ("side", 1)], [("plan_id", 1), ("rid", 1)], [("plan_id", 1), ("at", -1)]],
 }
 
 
@@ -60,11 +62,22 @@ class GithubExportIn(BaseModel):
 class RunIn(BaseModel):
     source_path: str = Field(min_length=2, max_length=500)
     item_ids: list[str] = Field(default_factory=list, max_length=500)
-    steps: list[Literal["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "build_fix"]] = Field(default_factory=lambda: ["sdk_style", "retarget"], min_length=1)
+    steps: list[Literal["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "build_fix"]] = Field(default_factory=lambda: ["sdk_style", "retarget"], min_length=1)
     base_run_id: str | None = None   # start from that run's branch (for example convert on top of the preparation run)
     rules: list[Literal["httpcontext", "appsettings", "binaryformatter"]] = Field(default_factory=lambda: ["httpcontext", "appsettings", "binaryformatter"])
     build: bool = True
     tests: bool = False
+
+
+class RecorderRules(BaseModel):
+    mask_headers: list[str] = Field(default_factory=list, max_length=100)
+    mask_fields: list[str] = Field(default_factory=list, max_length=100)
+    mask_patterns: list[str] = Field(default_factory=list, max_length=50)
+
+
+class RecordingsIn(BaseModel):
+    content: str = Field(min_length=2, max_length=50_000_000, description="JSON lines written by the DevAtlas recorder")
+    file_name: str | None = Field(default=None, max_length=200)
 
 
 class PullRequestIn(BaseModel):

@@ -422,9 +422,22 @@ export interface MigrationPlan {
   waves: { wave: number; name: string; projects: string[]; days: number; goal: string }[]; strategies: MigrationStrategy[];
   generated_at?: string | null; source_path?: string | null; plan_summary?: { projects: number; to_migrate: number; waves: number; items: number; days: number; truncated: boolean; by_strategy: Record<string, number> } | null;
   baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
-  created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number };
+  created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number; recordings?: number };
+  recorder?: RecorderRules;
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "build_fix";
+export interface RecorderRules { mask_headers: string[]; mask_fields: string[]; mask_patterns: string[] }
+export interface RecordingPart { headers: Record<string, string>; content_type: string | null; body: string | null; size: number | null; truncated: boolean }
+export interface ParityRecording {
+  id: string; rid: string | null; side: "old" | "new"; at: string; method: string; path: string; query: string | null; status: number | null; duration_ms: number | null;
+  endpoint: string | null; route_pattern: string | null; route: Record<string, string> | null; error: string | null;
+  entry_id: string | null; entry_label: string | null; matched_by: "route_values" | "template" | "learned" | null; file_name: string | null; imported_at: string | null; imported_by: string;
+  request?: RecordingPart; response?: RecordingPart; response_size?: number | null; response_type?: string | null;
+}
+export interface RecordingSummary {
+  total: number; entry_points: number; covered_both: number; recorded_any: number; unmatched: { old: number; new: number };
+  entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null }[];
+}
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -442,6 +455,7 @@ export interface MigrationRun {
     todos?: { file: string; line: number; text: string }[] | null;
     leftovers?: { file: string; count: number; errors: { line: number; code: string; message: string }[] }[] | null;
     rewrite_stats?: { files: number; files_changed: number; lines: number; rewrites: number; todos: number } | null;
+    recorder?: { proxy: string; old_url: string | null; web_projects: string[] } | null;
   } | null;
 }
 export interface MigrationStrategy {

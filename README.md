@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 3 of 6)
+### Migration assistant (phase 4 of 6, step 4.1)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -170,7 +170,17 @@ DevAtlas never edits your folder. In a git repository it adds a **worktree** on 
 
 **Start from** lets a convert run build on the branch of an earlier run (for example the preparation run).
 
-The full plan (parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
+**Request recordings** (phase 4.1), on the same tab, collect real request and response pairs per entry point from both apps, for the parity checks later in phase 4:
+
+1. Run the **Add the request recorder** step (with **Start from** set to your convert run). It adds recorder middleware to each .NET 10 web app, switched off, and creates `src.net10/DevAtlas.Recorder`, a small YARP proxy that forwards to the old app (its IIS Express URL from the old `.csproj`, or set `ReverseProxy:Clusters:old` in its `appsettings.json`).
+2. In a test environment, start the old app and the recorder (`dotnet run` in `DevAtlas.Recorder`, listening on http://localhost:5080), and start the .NET 10 app with `DevAtlas__Recorder__Enabled=true`. Use both the same way.
+3. Each writes `parity-recordings/recordings-<old|new>-<date>.jsonl` next to its project. Press **Import recordings** and pick the files.
+
+DevAtlas matches each request to an entry point: by the controller and action the .NET 10 app routed to, by the entry point's route template, or for the old app by the path the new app served for the same entry point (so `/` finds the default route's action). The table shows per entry point how many requests each side recorded and their status codes; click a row for the masked requests and responses.
+
+**Personal data is masked before anything is written**, and again on import. **Masking** sets the rules per plan: header names (Authorization, Cookie and Set-Cookie by default), field names in query strings, forms and JSON (a field is masked when its name contains an entry, so `password` also covers `ConfirmPassword`), and value patterns (e-mail addresses, card numbers). Run the recorder step again after changing them. Static files are not recorded and bodies stop at 64 KB. Record in test environments only.
+
+The full plan (replay and compare, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
 
 ## Ask the codebase
 
