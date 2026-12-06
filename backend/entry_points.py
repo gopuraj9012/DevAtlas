@@ -596,7 +596,8 @@ def build_inventory(types: list[dict], views: list[dict], files: list[dict], ros
         if bases & {"IHttpModule"}:
             init = first_member(t, "Init")
             add("http_module", t["name"], handler=init["id"] if init else None, type_id=t["id"], file=t["file"], line=(init or t).get("line"), project=project_of(t["file"], t))
-        if bases & {"IHttpHandler", "IHttpAsyncHandler", "HttpTaskAsyncHandler"} and not any(e["type"] == t["id"] for e in entries):
+        # HttpApplication (Global.asax) implements IHttpHandler too, but it is the application, not a handler
+        if bases & {"IHttpHandler", "IHttpAsyncHandler", "HttpTaskAsyncHandler"} and "HttpApplication" not in bases and not any(e["type"] == t["id"] for e in entries):
             pr = first_member(t, "ProcessRequest", "ProcessRequestAsync")
             add("http_handler", t["name"], handler=pr["id"] if pr else None, type_id=t["id"], file=t["file"], line=(pr or t).get("line"), verbs=["ANY"],
                 auth=resolve_auth(t, pr, "webforms", t["file"]), project=project_of(t["file"], t), notes=["registered in web.config <handlers>, not an .ashx file"])

@@ -39,6 +39,24 @@ class PlanUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
 
 
+class GenerateIn(BaseModel):
+    replace: bool = False
+
+
+class StrategyOverride(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    strategy: Literal["in_place", "strangler", "rebuild"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class GithubExportIn(BaseModel):
+    repo: str = Field(min_length=3, max_length=201)
+    labels: list[str] = Field(default_factory=lambda: ["migration", "dotnet-10"], max_length=10)
+    waves: list[int] | None = Field(default=None, max_length=100)
+    statuses: list[Literal["todo", "in_progress", "in_review", "done", "blocked", "wont_do"]] | None = None
+    limit: int = Field(default=100, ge=1, le=300)
+
+
 class ItemIn(BaseModel):
     title: str = Field(min_length=3, max_length=300)
     kind: Literal["entry_point", "project_prep", "project_convert", "manual"] = "manual"

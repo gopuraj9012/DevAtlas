@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 0 of 6)
+### Migration assistant (phase 1 of 6)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -145,7 +145,15 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Plans and work items:** one open plan per codebase with a baseline (score, effort, blockers at creation), and work items by wave with status and estimates. Every change is in the audit log.
 - Owners can switch it off in **Admin → Settings**.
 
-The full plan (waves, preparation fixes, conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
+**Plan and waves** (phase 1): press **Generate plan** and DevAtlas, from the latest import:
+
+- picks a **strategy per project** (in place, strangler behind YARP, rebuild, or already modern) with the recipe, the share that can be automated, prerequisites (for example retarget 3.5 to 4.8 first) and the reasons. Maintainers can override it.
+- orders the projects into **waves**: wave 0 prepares the .NET Framework projects without changing behaviour, then leaf-first waves of about 20 days each, never before a project they depend on, cycles together.
+- creates **work items**: a preparation and a conversion item per project, and one per entry point (route, auth, file and line, database use) with an estimate.
+
+The **wave board** tracks status per item; click one for its details, owner, actual days, pull request and notes. Export the backlog as **CSV**, as a **plan PDF**, or as **GitHub issues** (one per item; needs `GITHUB_TOKEN` with Issues: write; already-exported items are skipped). Regenerating keeps started and manual items, exported issue links and overrides.
+
+The full plan (preparation fixes, conversion, parity harness, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
 
 ## Ask the codebase
 

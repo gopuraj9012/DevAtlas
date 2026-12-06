@@ -263,3 +263,54 @@ def build_readiness_pdf(name: str, mig: dict, generated_at: str | None = None) -
     doc.build(story, onFirstPage=lambda c, d: _on_page(c, d, name, "migration readiness", footer),
               onLaterPages=lambda c, d: _on_page(c, d, name, "migration readiness", footer))
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- migration plan (waves, strategies, backlog)
+
+STRATEGY_LABEL = {"in_place": "In place", "strangler": "Strangler (side by side)", "rebuild": "Rebuild", "done": "Already modern"}
+
+
+def build_plan_pdf(plan: dict, items: list[dict], readiness: dict | None = None) -> bytes:
+    buf = io.BytesIO()
+    pagesize = landscape(A4)
+    doc = SimpleDocTemplate(buf, pagesize=pagesize, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=14 * mm, bottomMargin=14 * mm,
+                            title=f"{plan['name']} - migration plan", author="DevAtlas")
+    width = pagesize[0] - 24 * mm
+    sm = plan.get("plan_summary") or {}
+    story: list = [Paragraph(_t(plan["name"]), H1),
+                   Paragraph(_t(f"Target {plan['target_framework']}  -  status {plan['status']}  -  generated {(plan.get('generated_at') or '')[:10]} by DevAtlas. "
+                                "Waves, strategies and estimates are planning numbers from static analysis."), SMALL), Spacer(1, 8)]
+    mid = ParagraphStyle("mid2", parent=CELL, fontName="Helvetica-Bold", fontSize=13, leading=16)
+    by = sm.get("by_strategy") or {}
+    cards = [[Paragraph(str(sm.get("to_migrate", "-")), mid), Paragraph(str(sm.get("waves", "-")), mid), Paragraph(str(sm.get("items", "-")), mid),
+              Paragraph(_t(f"{sm.get('days', '-')} days"), mid), Paragraph(_t(f"{by.get('in_place', 0)} / {by.get('strangler', 0)} / {by.get('rebuild', 0)}"), mid)],
+             [Paragraph("Projects to migrate", SMALL), Paragraph("Conversion waves (after wave 0)", SMALL), Paragraph("Work items", SMALL),
+              Paragraph("Estimated effort (sum of items)", SMALL), Paragraph("In place / strangler / rebuild", SMALL)]]
+    c = Table(cards, colWidths=[width / 5] * 5)
+    c.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), VIOLET_SOFT), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.white),
+                           ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    story.append(c)
+    if readiness:
+        story.append(Paragraph(_t(f"Baseline readiness: {readiness['score']}/100 ({readiness['band']['label']}), {readiness['blockers']} blockers."), BODY))
+    names = {s["path"]: s["project"] for s in plan.get("strategies", [])}
+    story += [Paragraph("Waves", H2), _table(["Wave", "Name", "Projects", "Days", "Goal"],
+                                             [[w["wave"], _t(w["name"]), _list([names.get(x, x) for x in w["projects"]], 8), w["days"], _t(w["goal"])] for w in plan.get("waves", [])],
+                                             [width * x for x in (0.06, 0.24, 0.3, 0.06, 0.34)])]
+    rows = []
+    for s in sorted(plan.get("strategies", []), key=lambda s: (s.get("wave") if s.get("wave") is not None else 99, s["project"].lower())):
+        chosen = s.get("override") or s["strategy"]
+        rows.append([_t(s["project"]), _t(s["kind"]), _t(s.get("score")), _t(STRATEGY_LABEL.get(chosen, chosen) + (" (override)" if s.get("override") else "")),
+                     _t(s["label"]), _t(s.get("wave") if s.get("wave") is not None else "-"), Paragraph(_t(" ".join(s.get("reasons", [])[:2])), CELL)])
+    story += [Paragraph("Strategy per project", H2), _table(["Project", "Kind", "Score", "Strategy", "Recipe", "Wave", "Why"], rows,
+                                                            [width * x for x in (0.13, 0.11, 0.05, 0.13, 0.17, 0.05, 0.36)])]
+    story += [PageBreak(), Paragraph(f"Backlog ({len(items)} work items)", H2),
+              _table(["Wave", "Kind", "Work item", "Days", "Status", "Issue"],
+                     [[i.get("wave"), _t((i.get("kind") or "").replace("_", " ")), _t(i["title"]), _t(i.get("estimate_days") or "-"), _t(i.get("status")),
+                       _t("yes" if i.get("issue_url") else "")] for i in items[:600]],
+                     [width * x for x in (0.05, 0.1, 0.6, 0.06, 0.1, 0.09)])]
+    if len(items) > 600:
+        story.append(Paragraph(f"{len(items) - 600} more items are in DevAtlas and in the CSV export.", SMALL))
+    footer = "Waves are leaf-first by dependency; a wave holds about 20 days of effort. Estimates are planning numbers, not quotes."
+    doc.build(story, onFirstPage=lambda cv, d: _on_page(cv, d, plan["name"], "migration plan", footer),
+              onLaterPages=lambda cv, d: _on_page(cv, d, plan["name"], "migration plan", footer))
+    return buf.getvalue()

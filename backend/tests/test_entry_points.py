@@ -231,3 +231,15 @@ def test_entries_are_saved_and_served(client, maintainer, member, db):
         db[coll].delete_many({"codebase": cb})
     db.projects.delete_many({"codebase": cb})
     db.articles.delete_many({"project": {"$in": ["Api"]}})
+
+
+def test_http_application_is_not_a_handler():
+    files = [{"path": "W/W.csproj", "content": "<Project ToolsVersion=\"15.0\" />"},
+             {"path": "W/Global.asax.cs", "content": "public class MvcApplication : System.Web.HttpApplication { protected void Application_Start() { } }"}]
+    code = build_code_index(files)
+    types = {t["name"]: t for t in code["types"]}
+    types["MvcApplication"]["all_bases"] = ["HttpApplication", "IHttpHandler", "IHttpAsyncHandler"]   # what Roslyn reports
+    from entry_points import build_inventory
+    inv = build_inventory(code["types"], code["views"], files)
+    assert not any(e["kind"] == "http_handler" for e in inv["entries"])
+    assert any(e["kind"] == "global_asax" for e in inv["entries"])

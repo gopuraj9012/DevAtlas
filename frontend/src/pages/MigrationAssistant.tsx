@@ -2,8 +2,9 @@ import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, CircleAlert, ClipboardList, Gauge, Plus, Route, Trash2, Wrench } from "lucide-react";
-import { api, type MigrationItem, type MigrationPlan, type MigrationPortfolio, type MigrationStatus } from "@/lib/api";
+import { CheckCircle2, CircleAlert, ClipboardList, Download, FolderGit2, Gauge, Plus, Route, Sparkles, Trash2, Wrench } from "lucide-react";
+import { api, download, type DependencyGraphData, type MigrationItem, type MigrationPlan, type MigrationPortfolio, type MigrationStatus } from "@/lib/api";
+import { DependencyGraph } from "@/components/kb/DependencyGraph";
 import { useAuth } from "@/lib/auth";
 import { cn, timeAgo } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
@@ -152,67 +153,231 @@ function Plans({ canEdit, selected, onSelect }: { canEdit: boolean; selected: st
   );
 }
 
-function WorkItems({ canEdit, planId, onPick }: { canEdit: boolean; planId: string | null; onPick: (id: string) => void }) {
+const STRATEGY: Record<string, { label: string; tone: "green" | "amber" | "red" | "violet" | "neutral" }> = {
+  in_place: { label: "In place", tone: "green" }, strangler: { label: "Strangler", tone: "amber" }, rebuild: { label: "Rebuild", tone: "red" },
+  done: { label: "Already modern", tone: "violet" }, undecided: { label: "Undecided", tone: "neutral" },
+};
+const KIND_LABEL: Record<string, string> = { entry_point: "Entry point", project_prep: "Prepare", project_convert: "Convert", manual: "Manual" };
+const STATUS_TONE: Record<string, "green" | "amber" | "red" | "violet" | "neutral"> = { todo: "neutral", in_progress: "amber", in_review: "violet", done: "green", blocked: "red", wont_do: "neutral" };
+
+function ItemDialog({ item, canEdit, onClose }: { item: MigrationItem | null; canEdit: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [owner, setOwner] = useState("");
+  const [actual, setActual] = useState("");
+  const [pr, setPr] = useState("");
+  const [notes, setNotes] = useState("");
+  const [loaded, setLoaded] = useState<string | null>(null);
+  if (item && loaded !== item.id) {
+    setLoaded(item.id); setOwner(item.owner ?? ""); setActual(item.actual_days != null ? String(item.actual_days) : ""); setPr(item.pr_url ?? ""); setNotes(item.notes ?? "");
+  }
+  const save = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api<MigrationItem>(`/migration/items/${item!.id}`, { method: "PATCH", body }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["migration"] }); toast.success("Work item saved"); onClose(); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
+  });
+  const d = item?.detail ?? {};
+  return (
+    <Dialog open={!!item} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title={item?.title ?? ""} description={item ? `${KIND_LABEL[item.kind] ?? item.kind} · wave ${item.wave} · ${STRATEGY[item.strategy]?.label ?? item.strategy}${item.estimate_days != null ? ` · about ${item.estimate_days} days` : ""}` : ""}>
+        {item && (
+          <div className="space-y-3 text-[13px]">
+            <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[120px_1fr]">
+              {d.route && <><dt className="text-muted-foreground">Route</dt><dd className="font-mono">{(d.verbs ?? []).join(" ")} {d.route}</dd></>}
+              {d.auth && <><dt className="text-muted-foreground">Auth today</dt><dd>{d.auth}{d.auth_source ? ` (${d.auth_source})` : ""}</dd></>}
+              {d.file && <><dt className="text-muted-foreground">Where</dt><dd className="break-all font-mono text-[12px]">{d.file}{d.line ? `:${d.line}` : ""}</dd></>}
+              {(d.touches?.length ?? 0) > 0 && <><dt className="text-muted-foreground">Database</dt><dd>{d.touches!.join(", ")}</dd></>}
+              {d.target && <><dt className="text-muted-foreground">Target</dt><dd>{d.target}</dd></>}
+              {item.issue_url && <><dt className="text-muted-foreground">Issue</dt><dd><a href={item.issue_url} target="_blank" rel="noreferrer" className="text-primary hover:underline">{item.issue_url}</a></dd></>}
+            </dl>
+            {(d.prerequisites?.length ?? 0) > 0 && <div><MicroLabel>Prerequisites</MicroLabel><ul className="mt-1 list-disc pl-5">{d.prerequisites!.map((x) => <li key={x}>{x}</li>)}</ul></div>}
+            {(d.reasons?.length ?? 0) > 0 && <div><MicroLabel>Why this strategy</MicroLabel><ul className="mt-1 list-disc pl-5 text-muted-foreground">{d.reasons!.map((x) => <li key={x}>{x}</li>)}</ul></div>}
+            {canEdit && (
+              <form className="grid gap-2 border-t border-border pt-3 sm:grid-cols-2" onSubmit={(e) => {
+                e.preventDefault();
+                save.mutate({ owner: owner.trim() || null, actual_days: actual ? Number(actual) : null, pr_url: pr.trim() || null, notes: notes.trim() || null });
+              }}>
+                <div><Label htmlFor="it-owner">Owner</Label><Input id="it-owner" value={owner} onChange={(e) => setOwner(e.target.value)} /></div>
+                <div><Label htmlFor="it-actual">Actual days</Label><Input id="it-actual" type="number" min={0} step={0.5} value={actual} onChange={(e) => setActual(e.target.value)} /></div>
+                <div className="sm:col-span-2"><Label htmlFor="it-pr">Pull request</Label><Input id="it-pr" value={pr} onChange={(e) => setPr(e.target.value)} placeholder="https://github.com/…/pull/12" /></div>
+                <div className="sm:col-span-2"><Label htmlFor="it-notes">Notes</Label><Input id="it-notes" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+                <div className="flex justify-end gap-2 sm:col-span-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" loading={save.isPending}>Save</Button></div>
+              </form>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: string | null; onPick: (id: string) => void }) {
   const qc = useQueryClient();
   const plans = useQuery({ queryKey: ["migration", "plans"], queryFn: () => api<MigrationPlan[]>("/migration/plans") });
   const id = planId ?? plans.data?.[0]?.id ?? null;
+  const plan = useQuery({ queryKey: ["migration", "plan", id], queryFn: () => api<MigrationPlan>(`/migration/plans/${id}`), enabled: !!id });
   const items = useQuery({ queryKey: ["migration", "items", id], queryFn: () => api<MigrationItem[]>(`/migration/plans/${id}/items`), enabled: !!id });
+  const deps = useQuery({ queryKey: ["code-deps", plan.data?.project], queryFn: () => api<DependencyGraphData>(`/projects/${plan.data!.project}/code/dependencies`), enabled: !!plan.data?.project, retry: false });
+  const [open, setOpen] = useState<MigrationItem | null>(null);
+  const [confirmRegen, setConfirmRegen] = useState(false);
+  const [gh, setGh] = useState(false);
+  const [repo, setRepo] = useState("");
+  const [waveFilter, setWaveFilter] = useState("");
   const [title, setTitle] = useState("");
   const [wave, setWave] = useState(1);
   const [days, setDays] = useState("");
-  const add = useMutation({
-    mutationFn: () => api<MigrationItem>(`/migration/plans/${id}/items`, { body: { title: title.trim(), wave, estimate_days: days ? Number(days) : null } }),
-    onSuccess: () => { setTitle(""); setDays(""); qc.invalidateQueries({ queryKey: ["migration"] }); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not add the item"),
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["migration"] });
+  const gen = useMutation({
+    mutationFn: (replace: boolean) => api<MigrationPlan & { created: number; kept: number }>(`/migration/plans/${id}/generate`, { body: { replace } }),
+    onSuccess: (r) => { setConfirmRegen(false); invalidate(); toast.success(`Plan generated: ${r.created} work items${r.kept ? `, ${r.kept} started items kept` : ""}`); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not generate the plan"),
+  });
+  const override = useMutation({
+    mutationFn: (b: { path: string; strategy: string }) => api<MigrationPlan>(`/migration/plans/${id}/strategies`, { method: "PUT", body: b }),
+    onSuccess: () => { invalidate(); toast.success("Strategy changed. Regenerate the plan to apply it to work items."); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not change the strategy"),
   });
   const setStatus = useMutation({
     mutationFn: ({ item, status }: { item: string; status: MigrationItem["status"] }) => api<MigrationItem>(`/migration/items/${item}`, { method: "PATCH", body: { status } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["migration"] }),
+    onSuccess: invalidate,
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update the item"),
+  });
+  const exportGh = useMutation({
+    mutationFn: () => api<{ created: number; skipped: number; error: string | null }>(`/migration/plans/${id}/export/github`, { body: { repo: repo.trim() } }),
+    onSuccess: (r) => { setGh(false); invalidate(); if (r.error) toast.error(`${r.created} issues created, then: ${r.error}`); else toast.success(`${r.created} GitHub issues created`); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Export failed"),
+  });
+  const add = useMutation({
+    mutationFn: () => api<MigrationItem>(`/migration/plans/${id}/items`, { body: { title: title.trim(), wave, estimate_days: days ? Number(days) : null } }),
+    onSuccess: () => { setTitle(""); setDays(""); invalidate(); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not add the item"),
   });
   if (plans.isLoading) return <ListSkeleton rows={3} />;
   if (!id) return <EmptyPanel icon={ClipboardList} title="No plan selected" text="Create a plan from the Portfolio tab first." />;
-  const submit = (e: FormEvent) => { e.preventDefault(); if (title.trim().length >= 3) add.mutate(); };
+  if (plan.isError) return <ErrorBanner error={plan.error} onRetry={() => plan.refetch()} />;
+  const p = plan.data;
+  const all = items.data ?? [];
+  const waves = p?.waves ?? [];
+  const shown = waveFilter === "" ? all : all.filter((i) => String(i.wave) === waveFilter);
+  const byWave = new Map<number, MigrationItem[]>();
+  for (const i of shown) byWave.set(i.wave, [...(byWave.get(i.wave) ?? []), i]);
+  const waveIds = [...new Set([...waves.map((w) => w.wave), ...shown.map((i) => i.wave)])].filter((w) => waveFilter === "" || String(w) === waveFilter).sort((a, b) => a - b);
+  const pdf = async () => { try { await download(`/migration/plans/${id}/plan.pdf`, `${p?.codebase ?? "plan"}-migration-plan.pdf`); } catch (e) { toast.error(e instanceof Error ? e.message : "Download failed"); } };
+  const csv = async () => { try { await download(`/migration/plans/${id}/export.csv`, `${p?.codebase ?? "plan"}-migration-backlog.csv`); } catch (e) { toast.error(e instanceof Error ? e.message : "Download failed"); } };
+  const s = p?.plan_summary;
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
-        <Label htmlFor="item-plan" className="mb-0">Plan</Label>
-        <Select id="item-plan" value={id} onChange={(e) => onPick(e.target.value)} className="h-9 w-[320px]">
-          {(plans.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
+        <Label htmlFor="plan-pick" className="mb-0">Plan</Label>
+        <Select id="plan-pick" value={id} onChange={(e) => onPick(e.target.value)} className="h-9 w-[320px]">{(plans.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {canEdit && <Button onClick={() => (p?.generated_at ? setConfirmRegen(true) : gen.mutate(false))} loading={gen.isPending}><Sparkles /> {p?.generated_at ? "Regenerate plan" : "Generate plan"}</Button>}
+          {p?.generated_at && <>
+            <Button variant="secondary" onClick={pdf}><Download /> Plan PDF</Button>
+            <Button variant="secondary" onClick={csv}><Download /> CSV</Button>
+            {canEdit && <Button variant="secondary" onClick={() => setGh(true)}><FolderGit2 /> GitHub issues</Button>}
+          </>}
+        </div>
       </div>
-      {canEdit && (
-        <form onSubmit={submit} className="grid gap-2 rounded-xl border border-border p-3 md:grid-cols-[1fr_100px_120px_auto] md:items-end">
-          <div><Label htmlFor="item-title">New work item</Label><Input id="item-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Port OrdersController to .NET 10" /></div>
-          <div><Label htmlFor="item-wave">Wave</Label><Input id="item-wave" type="number" min={0} max={99} value={wave} onChange={(e) => setWave(Number(e.target.value) || 0)} /></div>
-          <div><Label htmlFor="item-days">Estimate (days)</Label><Input id="item-days" type="number" min={0} step={0.5} value={days} onChange={(e) => setDays(e.target.value)} /></div>
-          <Button type="submit" disabled={title.trim().length < 3} loading={add.isPending}><Plus /> Add</Button>
-        </form>
+      {!p?.generated_at ? (
+        <EmptyPanel icon={Route} title="Generate the plan" text="DevAtlas picks a strategy per project, orders the projects into waves (preparation first, then leaf-first) and creates a work item for every entry point. Nothing in your code changes." />
+      ) : (
+        <>
+          {s && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <Stat label="Projects to migrate" value={s.to_migrate} hint={`${s.projects} in the codebase`} />
+              <Stat label="Waves" value={s.waves} hint="after the preparation wave" />
+              <Stat label="Work items" value={s.items} hint={`${p.counts.done} done`} />
+              <Stat label="Estimated effort" value={`${Math.round(s.days)} d`} hint="sum of work items" />
+              <Stat label="Strategies" value={`${s.by_strategy.in_place}/${s.by_strategy.strangler}/${s.by_strategy.rebuild}`} hint="in place / strangler / rebuild" />
+            </div>
+          )}
+          <Card className="overflow-x-auto p-0">
+            <div className="px-4 pt-4"><h2 className="font-semibold">Strategy per project</h2><p className="text-[12.5px] text-muted-foreground">Recommended from readiness and dependencies. Maintainers can override; regenerate to apply.</p></div>
+            <table className="mt-2 w-full min-w-[760px] text-[13px]">
+              <thead className="border-y border-border text-left text-[11.5px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-2 font-medium">Project</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2 font-medium">Strategy</th><th className="px-3 py-2 font-medium">Recipe</th><th className="px-3 py-2 font-medium">Wave</th><th className="px-3 py-2 font-medium">Why</th></tr></thead>
+              <tbody>{[...p.strategies].sort((a, b) => (a.wave ?? 99) - (b.wave ?? 99) || a.project.localeCompare(b.project)).map((st) => (
+                <tr key={st.path} className="border-b border-border/60 align-top last:border-0">
+                  <td className="px-3 py-2"><div className="font-medium">{st.project}</div><div className="text-[11.5px] text-muted-foreground">{st.kind} · {st.framework}</div></td>
+                  <td className="px-3 py-2 font-mono">{st.score ?? "–"}</td>
+                  <td className="px-3 py-2">
+                    {canEdit && st.strategy !== "done" ? (
+                      <Select aria-label={`Strategy for ${st.project}`} value={st.override ?? st.strategy} onChange={(e) => override.mutate({ path: st.path, strategy: e.target.value })} className="h-8 w-[130px] text-[13px]">
+                        {["in_place", "strangler", "rebuild"].map((k) => <option key={k} value={k}>{STRATEGY[k].label}{k === st.strategy ? " (recommended)" : ""}</option>)}
+                      </Select>
+                    ) : <Pill tone={STRATEGY[st.override ?? st.strategy]?.tone ?? "neutral"}>{STRATEGY[st.override ?? st.strategy]?.label}</Pill>}
+                    {st.override && <div className="mt-0.5 text-[11px] text-warning">overridden</div>}
+                  </td>
+                  <td className="px-3 py-2"><div>{st.label}</div><div className="text-[11.5px] text-muted-foreground">{st.automated !== "-" ? `${st.automated} automatable` : ""}</div></td>
+                  <td className="px-3 py-2 font-mono">{st.wave ?? "–"}</td>
+                  <td className="max-w-[340px] px-3 py-2 text-[12.5px] text-muted-foreground">{st.prerequisites.length > 0 && <div className="text-foreground">First: {st.prerequisites.join(" ")}</div>}{st.reasons[0]}</td>
+                </tr>))}</tbody>
+            </table>
+          </Card>
+          {deps.data?.summary && deps.data.nodes.length > 1 && <DependencyGraph g={deps.data} />}
+          <div>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <h2 className="font-semibold">Wave board</h2>
+              <Select aria-label="Show wave" value={waveFilter} onChange={(e) => setWaveFilter(e.target.value)} className="h-8 w-[160px] text-[13px]">
+                <option value="">All waves</option>{waves.map((w) => <option key={w.wave} value={String(w.wave)}>Wave {w.wave}</option>)}
+              </Select>
+              <span className="text-[12px] text-muted-foreground">Click an item for its route, auth, database use and notes.</span>
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {waveIds.map((w) => {
+                const meta = waves.find((x) => x.wave === w);
+                const list = byWave.get(w) ?? [];
+                return (
+                  <div key={w} className="w-[300px] shrink-0 rounded-xl border border-border bg-secondary/30 p-2">
+                    <div className="px-1.5 pb-2"><div className="text-[13px] font-semibold">{meta?.name ?? `Wave ${w}`}</div>
+                      <div className="text-[11.5px] text-muted-foreground">{list.length} items · {Math.round(list.reduce((n, i) => n + (i.estimate_days ?? 0), 0) * 10) / 10} d{meta?.goal ? ` · ${meta.goal}` : ""}</div></div>
+                    <div className="max-h-[520px] space-y-1.5 overflow-y-auto">
+                      {list.map((i) => (
+                        <div key={i.id} className="rounded-lg border border-border bg-card p-2">
+                          <button type="button" onClick={() => setOpen(i)} className="w-full text-left">
+                            <div className="flex items-center gap-1.5"><Pill>{KIND_LABEL[i.kind] ?? i.kind}</Pill>{i.estimate_days != null && <span className="text-[11px] text-muted-foreground">{i.estimate_days} d</span>}{i.issue_url && <span className="text-[11px] text-primary">issue</span>}</div>
+                            <div className="mt-1 break-words text-[12.5px] font-medium">{i.title}</div>
+                          </button>
+                          <div className="mt-1.5">
+                            {canEdit ? (
+                              <Select aria-label={`Status of ${i.title}`} value={i.status} onChange={(e) => setStatus.mutate({ item: i.id, status: e.target.value as MigrationItem["status"] })} className="h-7 w-full text-[12px]">
+                                {ITEM_STATUS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                              </Select>
+                            ) : <Pill tone={STATUS_TONE[i.status]}>{ITEM_STATUS.find((x) => x.id === i.status)?.label}</Pill>}
+                          </div>
+                        </div>
+                      ))}
+                      {list.length === 0 && <p className="px-1.5 text-[12px] text-muted-foreground">No items.</p>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {canEdit && (
+            <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (title.trim().length >= 3) add.mutate(); }} className="grid gap-2 rounded-xl border border-border p-3 md:grid-cols-[1fr_100px_120px_auto] md:items-end">
+              <div><Label htmlFor="item-title">Add a work item by hand</Label><Input id="item-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Replace the Crystal report on Orders" /></div>
+              <div><Label htmlFor="item-wave">Wave</Label><Input id="item-wave" type="number" min={0} max={99} value={wave} onChange={(e) => setWave(Number(e.target.value) || 0)} /></div>
+              <div><Label htmlFor="item-days">Estimate (days)</Label><Input id="item-days" type="number" min={0} step={0.5} value={days} onChange={(e) => setDays(e.target.value)} /></div>
+              <Button type="submit" disabled={title.trim().length < 3} loading={add.isPending}><Plus /> Add</Button>
+            </form>
+          )}
+        </>
       )}
-      {items.isError && <ErrorBanner error={items.error} onRetry={() => items.refetch()} />}
-      {items.data && items.data.length === 0 && <p className="text-[13px] text-muted-foreground">No work items yet. Phase 1 creates one per entry point automatically; until then add them by hand.</p>}
-      {items.data && items.data.length > 0 && (
-        <Card className="overflow-x-auto p-0">
-          <table className="w-full min-w-[620px] text-[13px]">
-            <thead className="border-b border-border text-left text-[11.5px] uppercase tracking-wide text-muted-foreground">
-              <tr><th className="px-3 py-2 font-medium">Wave</th><th className="px-3 py-2 font-medium">Work item</th><th className="px-3 py-2 font-medium">Estimate</th><th className="px-3 py-2 font-medium">Status</th></tr>
-            </thead>
-            <tbody>{items.data.map((i) => (
-              <tr key={i.id} className="border-b border-border/60 last:border-0">
-                <td className="px-3 py-2 font-mono">{i.wave}</td>
-                <td className="px-3 py-2"><div className="font-medium">{i.title}</div><div className="text-[11.5px] text-muted-foreground">{i.kind.replace("_", " ")}{i.strategy !== "undecided" ? ` · ${i.strategy.replace("_", " ")}` : ""}{i.pr_url ? " · PR linked" : ""}</div></td>
-                <td className="px-3 py-2">{i.estimate_days != null ? `${i.estimate_days} d` : "–"}</td>
-                <td className="px-3 py-2">
-                  {canEdit ? (
-                    <Select aria-label={`Status of ${i.title}`} value={i.status} onChange={(e) => setStatus.mutate({ item: i.id, status: e.target.value as MigrationItem["status"] })} className="h-8 w-[140px] text-[13px]">
-                      {ITEM_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </Select>
-                  ) : <Pill>{ITEM_STATUS.find((s) => s.id === i.status)?.label ?? i.status}</Pill>}
-                </td>
-              </tr>))}</tbody>
-          </table>
-        </Card>
-      )}
+      <ItemDialog item={open} canEdit={canEdit} onClose={() => setOpen(null)} />
+      <Dialog open={confirmRegen} onOpenChange={setConfirmRegen}>
+        <DialogContent title="Regenerate the plan?" description="Strategies and waves are recalculated from the latest import. Work items still 'To do' are rebuilt; items already started, manual items and exported issue links are kept. Strategy overrides are kept.">
+          <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirmRegen(false)}>Cancel</Button><Button onClick={() => gen.mutate(true)} loading={gen.isPending}>Regenerate</Button></div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={gh} onOpenChange={setGh}>
+        <DialogContent title="Create GitHub issues" description="One issue per work item that has no issue yet, labelled migration and dotnet-10. Needs GITHUB_TOKEN in backend/.env with permission to create issues in the repository.">
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); exportGh.mutate(); }}>
+            <div><Label htmlFor="gh-repo">Repository</Label><Input id="gh-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name" className="font-mono" /></div>
+            <p className="text-[12px] text-muted-foreground">Up to 100 items per run, in wave order. This creates real issues in that repository.</p>
+            <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setGh(false)}>Cancel</Button><Button type="submit" disabled={!/^[\w.-]+\/[\w.-]+$/.test(repo.trim())} loading={exportGh.isPending}><FolderGit2 /> Create issues</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -239,13 +404,13 @@ export default function MigrationAssistant() {
             <TabsList>
               <TabsTrigger value="portfolio">Portfolio</TabsTrigger>
               <TabsTrigger value="plans">Plans</TabsTrigger>
-              <TabsTrigger value="items">Work items</TabsTrigger>
+              <TabsTrigger value="items">Plan and waves</TabsTrigger>
             </TabsList>
             <TabsContent value="portfolio" className="pt-5"><Portfolio canEdit={canEdit} onPlan={(id) => go("items", id)} /></TabsContent>
             <TabsContent value="plans" className="pt-5"><Plans canEdit={canEdit} selected={plan} onSelect={(id) => go("items", id)} /></TabsContent>
-            <TabsContent value="items" className="pt-5"><WorkItems canEdit={canEdit} planId={plan} onPick={(id) => go("items", id)} /></TabsContent>
+            <TabsContent value="items" className="pt-5"><PlanView canEdit={canEdit} planId={plan} onPick={(id) => go("items", id)} /></TabsContent>
           </Tabs>
-          <MicroLabel className="block text-center">Phase 0 of the plan: foundations</MicroLabel>
+          <MicroLabel className="block text-center">Phase 1 of the plan: portfolio, strategies, waves and backlog</MicroLabel>
         </div>
       )}
     </AppShell>

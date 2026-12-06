@@ -323,3 +323,13 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - Node: `{id (project path, or "asp:<site>"), name, kind, framework, family, score, band, effort, lines, solutions[], layer, depends_on[], used_by[], dependents_total, in_cycle, shared, blocked_by[]}`.
 - Edge: `{from, to, type: project|assembly, evidence, cross_framework, in_cycle}` (from depends on to).
 - Summary: `{projects, references, layers, cycles[{projects[]}], shared_libraries, dll_references, cross_framework, apps, isolated, most_depended_on[{id, name, dependents}]}`. Analyse envelopes add `result.code.deps`; `code.stats.dependency_layers`.
+
+## Migration assistant (phase 1: strategies, waves, work items, export)
+
+- `POST /api/migration/plans/{id}/generate {replace?: false}` (maintainer) → plan + `{created, kept}`. 409 when the codebase has no readiness (re-import) or generated items exist and `replace` is false. Plans now carry `strategies[]`, `waves[]`, `generated_at`, `plan_summary {projects, to_migrate, waves, items, days, truncated, by_strategy}`.
+- Strategy: `{project, path, kind, framework, score, effort_days, strategy: in_place|strangler|rebuild|done, recipe, label, target, automated, reasons[], prerequisites[], confidence, wave, override?, override_note?}`.
+- Wave: `{wave (0 = prepare), name, projects[], days, goal}`.
+- `PUT /api/migration/plans/{id}/strategies {path, strategy: in_place|strangler|rebuild, note?}` (maintainer); choosing the recommended strategy clears the override.
+- Work items add `source: generated|manual`, `recipe`, `issue_url`, `detail {entry_kind, route, verbs, auth, auth_source, handler, view, file, line, touches[], prerequisites[], reasons[], target, entry_points}`.
+- `GET /api/migration/plans/{id}/export.csv` (columns wave, kind, title, project, strategy, recipe, estimate_days, status, owner, route, auth, touches, issue_url, pr_url); `GET /api/migration/plans/{id}/plan.pdf` (409 before generation).
+- `POST /api/migration/plans/{id}/export/github {repo: "owner/name", labels?, waves?, statuses?, limit?: 100}` (maintainer) → `{created, skipped, issues[], error|null}`; 400 bad repo, 503 no GITHUB_TOKEN, 403/404 from GitHub before anything was created; a refusal part-way returns what was created plus `error`. Only items without `issue_url` are sent.

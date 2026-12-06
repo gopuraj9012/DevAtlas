@@ -12,9 +12,11 @@ from typing import Any, Awaitable, Callable
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
-from . import workspace
-from .models import COLLECTIONS, ItemIn, ItemUpdate, PlanIn, PlanUpdate
+from . import planner, workspace
+from .export import ExportError, create_github_issues, to_csv
+from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, StrategyOverride
 
 
 @dataclass
@@ -54,7 +56,8 @@ def build_router(ctx: Context) -> APIRouter:
     def plan_out(p: dict, counts: dict | None = None) -> dict:
         return {
             "id": str(p["_id"]), "name": p["name"], "project": p["project"], "codebase": p["codebase"], "target_framework": p["target_framework"],
-            "status": p["status"], "notes": p.get("notes"), "waves": p.get("waves", []), "strategies": p.get("strategies", {}),
+            "status": p["status"], "notes": p.get("notes"), "waves": p.get("waves", []), "strategies": list((p.get("strategies") or {}).values()),
+            "generated_at": ctx.iso(p.get("generated_at")), "plan_summary": p.get("plan_summary"),
             "baseline": p.get("baseline"), "created_at": ctx.iso(p.get("created_at")), "created_by": p.get("created_by"),
             "updated_at": ctx.iso(p.get("updated_at")), "updated_by": p.get("updated_by"),
             "counts": counts or {"items": 0, "done": 0, "runs": 0, "parity": 0},
@@ -173,6 +176,102 @@ def build_router(ctx: Context) -> APIRouter:
         await ctx.audit(user, "migration.plan_delete", p["name"], {"codebase": p["codebase"], **removed})
         return {"deleted": True, **removed}
 
+    # ---------------------------------------------------------------- generate strategies, waves and work items (1.4-1.6)
+
+    @router.post("/plans/{plan_id}/generate")
+    async def generate(plan_id: str, body: GenerateIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        db = ctx.get_db()
+        meta = await db.code_meta.find_one({"codebase": p["codebase"]})
+        if not meta or not (meta.get("migration") or {}).get("summary"):
+            raise HTTPException(409, "Re-import this codebase first: the plan is built from its readiness, dependency graph and entry points.")
+        existing = await db.migration_items.count_documents({"plan_id": p["_id"], "source": "generated"})
+        if existing and not body.replace:
+            raise HTTPException(409, "This plan already has generated work items. Regenerate with replace to rebuild them (items already started are kept).")
+        entries = await db.code_entries.find({"codebase": p["codebase"]}, {"_id": 0}).to_list(5000)
+        objects = await db.code_db.find({"codebase": p["codebase"]}, {"_id": 0, "name": 1, "used_by": 1}).to_list(5000)
+        result = planner.build(meta["migration"], meta.get("deps"), entries, objects)
+        overrides = {v["path"]: v for v in (p.get("strategies") or {}).values() if v.get("override")}
+        for path, s in result["strategies"].items():
+            if path in overrides:
+                s["override"], s["override_note"] = overrides[path]["override"], overrides[path].get("override_note")
+        kept = 0
+        if existing:
+            removed = await db.migration_items.delete_many({"plan_id": p["_id"], "source": "generated", "status": "todo"})
+            kept = existing - removed.deleted_count
+        stamp = ctx.now()
+        started = {i.get("entry_id") or i["title"] async for i in db.migration_items.find({"plan_id": p["_id"], "source": "generated"}, {"entry_id": 1, "title": 1})}
+        docs = [{"plan_id": p["_id"], **i, "status": "todo", "owner": None, "notes": None, "actual_days": None, "pr_url": None, "issue_url": None, "source": "generated",
+                 "created_at": stamp, "created_by": user["name"], "updated_at": stamp, "updated_by": user["name"]}
+                for i in result["items"] if (i.get("entry_id") or i["title"]) not in started]
+        if docs:
+            await db.migration_items.insert_many(docs)
+        await db.migration_plans.update_one({"_id": p["_id"]}, {"$set": {
+            "strategies": {k.replace(".", "\uff0e"): v for k, v in result["strategies"].items()}, "waves": result["waves"], "plan_summary": result["summary"],
+            "generated_at": stamp, "updated_at": stamp, "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.plan_generate", p["name"], {"items": len(docs), "kept": kept, "waves": result["summary"]["waves"]})
+        return {**plan_out(await load_plan(plan_id), await counts(p["_id"])), "created": len(docs), "kept": kept}
+
+    @router.put("/plans/{plan_id}/strategies")
+    async def override_strategy(plan_id: str, body: StrategyOverride, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        key = body.path.replace(".", "\uff0e")
+        if key not in (p.get("strategies") or {}):
+            raise HTTPException(404, "That project is not in this plan. Generate the plan first.")
+        before = p["strategies"][key].get("override")
+        value = None if body.strategy == p["strategies"][key]["strategy"] else body.strategy
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {f"strategies.{key}.override": value, f"strategies.{key}.override_note": body.note,
+                                                                                   "updated_at": ctx.now(), "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.strategy_override", p["name"], {"project": body.path, "from": before, "to": value})
+        return plan_out(await load_plan(plan_id), await counts(p["_id"]))
+
+    # ---------------------------------------------------------------- export (1.7)
+
+    @router.get("/plans/{plan_id}/export.csv")
+    async def export_csv(plan_id: str):
+        await enabled()
+        p = await load_plan(plan_id)
+        items = await ctx.get_db().migration_items.find({"plan_id": p["_id"]}).sort([("wave", 1), ("kind", 1), ("created_at", 1)]).to_list(5000)
+        name = "".join(c if c.isalnum() else "-" for c in p["codebase"]).strip("-") or "plan"
+        return Response(to_csv(p, items), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-migration-backlog.csv"'})
+
+    @router.post("/plans/{plan_id}/export/github")
+    async def export_github(plan_id: str, body: GithubExportIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        db = ctx.get_db()
+        flt = {"plan_id": p["_id"], "issue_url": None}
+        if body.waves:
+            flt["wave"] = {"$in": body.waves}
+        if body.statuses:
+            flt["status"] = {"$in": body.statuses}
+        items = await db.migration_items.find(flt).sort([("wave", 1), ("kind", 1), ("created_at", 1)]).to_list(body.limit)
+        if not items:
+            return {"created": 0, "skipped": 0, "issues": [], "error": None}
+        try:
+            created, err = await create_github_issues(body.repo, p, items, body.labels)
+        except ExportError as e:
+            raise HTTPException(e.status, e.detail)
+        for item, url in created:
+            await db.migration_items.update_one({"_id": item["_id"]}, {"$set": {"issue_url": url, "updated_at": ctx.now(), "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.export_github", p["name"], {"repo": body.repo, "created": len(created), "error": err.detail if err else None})
+        return {"created": len(created), "skipped": len(items) - len(created), "issues": [u for _, u in created][:50], "error": err.detail if err else None}
+
+    @router.get("/plans/{plan_id}/plan.pdf")
+    async def plan_pdf(plan_id: str):
+        await enabled()
+        p = await load_plan(plan_id)
+        if not p.get("waves"):
+            raise HTTPException(409, "Generate the plan first.")
+        from report import build_plan_pdf   # report.py has no server imports
+        items = await ctx.get_db().migration_items.find({"plan_id": p["_id"]}).sort([("wave", 1), ("kind", 1)]).to_list(5000)
+        meta = await ctx.get_db().code_meta.find_one({"codebase": p["codebase"]}, {"migration.summary": 1})
+        pdf = build_plan_pdf(plan_out(p), items, ((meta or {}).get("migration") or {}).get("summary"))
+        name = "".join(c if c.isalnum() else "-" for c in p["codebase"]).strip("-") or "plan"
+        return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}-migration-plan.pdf"'})
+
     # ---------------------------------------------------------------- work items
 
     @router.get("/plans/{plan_id}/items")
@@ -186,7 +285,7 @@ def build_router(ctx: Context) -> APIRouter:
         await enabled()
         p = await load_plan(plan_id)
         stamp = ctx.now()
-        doc = {"plan_id": p["_id"], **body.model_dump(), "status": "todo", "actual_days": None, "pr_url": None,
+        doc = {"plan_id": p["_id"], **body.model_dump(), "status": "todo", "actual_days": None, "pr_url": None, "issue_url": None, "source": "manual", "recipe": None, "detail": {},
                "created_at": stamp, "created_by": user["name"], "updated_at": stamp, "updated_by": user["name"]}
         res = await ctx.get_db().migration_items.insert_one(doc)
         await ctx.audit(user, "migration.item_create", body.title, {"plan": p["name"], "kind": body.kind})

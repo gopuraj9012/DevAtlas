@@ -419,13 +419,23 @@ export interface MigrationStatus {
 }
 export interface MigrationPlan {
   id: string; name: string; project: string; codebase: string; target_framework: string; status: "draft" | "active" | "paused" | "done"; notes?: string | null;
-  waves: unknown[]; strategies: Record<string, string>; baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
+  waves: { wave: number; name: string; projects: string[]; days: number; goal: string }[]; strategies: MigrationStrategy[];
+  generated_at?: string | null; plan_summary?: { projects: number; to_migrate: number; waves: number; items: number; days: number; truncated: boolean; by_strategy: Record<string, number> } | null;
+  baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
   created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number };
+}
+export interface MigrationStrategy {
+  project: string; path: string; kind: string; framework: string; score: number | null; effort_days: number; strategy: "in_place" | "strangler" | "rebuild" | "done";
+  recipe: string; label: string; target: string; automated: string; reasons: string[]; prerequisites: string[]; confidence: string; wave: number | null;
+  override?: string | null; override_note?: string | null;
 }
 export interface MigrationItem {
   id: string; plan_id: string; title: string; kind: "entry_point" | "project_prep" | "project_convert" | "manual"; project?: string | null; entry_id?: string | null;
   wave: number; strategy: "in_place" | "strangler" | "rebuild" | "undecided"; estimate_days?: number | null; actual_days?: number | null; owner?: string | null;
   status: "todo" | "in_progress" | "in_review" | "done" | "blocked" | "wont_do"; pr_url?: string | null; notes?: string | null; created_at: string | null; updated_at: string | null;
+  issue_url?: string | null; source?: "generated" | "manual"; recipe?: string | null;
+  detail?: { entry_kind?: string; route?: string; verbs?: string[]; auth?: string | null; auth_source?: string | null; handler?: string | null; view?: string | null;
+    file?: string | null; line?: number | null; touches?: string[]; prerequisites?: string[]; reasons?: string[]; target?: string; entry_points?: number };
 }
 export interface MigrationPortfolio {
   codebases: { codebase: string; name: string | null; project: string | null; mapped_at: string | null; engine: string; scored: boolean; score: number | null; band: MigrationBand | null;
