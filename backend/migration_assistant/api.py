@@ -22,9 +22,9 @@ from pathlib import Path
 
 import httpx
 
-from . import planner, recorder, runner, workspace
+from . import parity, planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -47,11 +47,14 @@ async def ensure_indexes(db) -> None:
         for keys in indexes:
             await db[coll].create_index(keys)
     # a run cannot survive an API restart: mark the ones that were in flight
+    await db.parity_replays.update_many({"status": {"$in": ["queued", "running"]}},
+                                        {"$set": {"status": "failed", "error": "The API restarted while this replay was in progress. Start it again."}})
     await db.transformation_runs.update_many({"status": {"$in": ["queued", "running"]}},
                                              {"$set": {"status": "failed", "error": "The API restarted while this run was in progress. Discard it and run again."}})
 
 
 RUN_TASKS: set = set()   # keep background runs referenced until they finish
+REPLAY_PROGRESS: dict[str, dict] = {}   # replay id -> {done, total} while it runs
 
 
 def build_router(ctx: Context) -> APIRouter:
@@ -189,6 +192,7 @@ def build_router(ctx: Context) -> APIRouter:
                    "runs": (await db.transformation_runs.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "recordings": (await db.parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count}
+        await db.parity_replays.delete_many({"plan_id": p["_id"]})
         await db.parity_sql.delete_many({"plan_id": p["_id"]})
         await db.migration_plans.delete_one({"_id": p["_id"]})
         await ctx.audit(user, "migration.plan_delete", p["name"], {"codebase": p["codebase"], **removed})
@@ -744,11 +748,189 @@ def build_router(ctx: Context) -> APIRouter:
         await ctx.audit(user, "migration.recordings_clear", p["name"], {"removed": n})
         return {"removed": n}
 
-    @router.get("/plans/{plan_id}/parity")
-    async def list_parity(plan_id: str):
+    # ---------------------------------------------------------------- 4.3 replay and compare
+
+    def parity_settings_out(p: dict) -> dict:
+        s = p.get("parity") or {}
+        return {"old_url": s.get("old_url"), "new_url": s.get("new_url"), "rules": parity.clean_rules(s.get("rules")), "defaults": parity.DEFAULT_RULES,
+                "allowed_hosts": sorted(parity.allowed_hosts())}
+
+    @router.get("/plans/{plan_id}/parity/settings")
+    async def get_parity_settings(plan_id: str):
+        await enabled()
+        return parity_settings_out(await load_plan(plan_id))
+
+    @router.put("/plans/{plan_id}/parity/settings")
+    async def set_parity_settings(plan_id: str, body: ParitySettingsIn, user: dict = Depends(ctx.require_maintainer)):
         await enabled()
         p = await load_plan(plan_id)
-        return [{**{k: v for k, v in r.items() if k not in ("_id", "plan_id")}, "id": str(r["_id"])}
-                async for r in ctx.get_db().parity_results.find({"plan_id": p["_id"]}).sort("at", -1).limit(500)]
+        cur = p.get("parity") or {}
+        new = {"old_url": (body.old_url or "").strip() or None, "new_url": (body.new_url or "").strip() or None,
+               "rules": parity.clean_rules(body.rules.model_dump(exclude_none=True) if body.rules else cur.get("rules"))}
+        for which in ("old_url", "new_url"):
+            err = parity.check_target(new[which])
+            if err:
+                raise HTTPException(400, f"{'Old' if which == 'old_url' else 'New'} app URL: {err}")
+        for pat in new["rules"]["body_patterns"]:
+            try:
+                re.compile(pat)
+            except re.error as e:
+                raise HTTPException(400, f"Pattern {pat!r} is not a valid regular expression: {e}.")
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {"parity": new, "updated_at": ctx.now(), "updated_by": user["name"]}})
+        await ctx.audit(user, "migration.parity_settings", p["name"], {"old_url": new["old_url"], "new_url": new["new_url"]})
+        return parity_settings_out(await load_plan(plan_id))
+
+    def replay_out(r: dict) -> dict:
+        out = {k: v for k, v in r.items() if k not in ("_id", "plan_id")}
+        out.update({"id": str(r["_id"]), "plan_id": str(r["plan_id"]), "started_at": ctx.iso(r.get("started_at")), "finished_at": ctx.iso(r.get("finished_at"))})
+        if r.get("status") in ("queued", "running"):
+            out["progress"] = REPLAY_PROGRESS.get(str(r["_id"]))
+        return out
+
+    @router.post("/plans/{plan_id}/parity/replays")
+    async def start_replay(plan_id: str, body: ReplayIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        db = ctx.get_db()
+        settings = p.get("parity") or {}
+        new_url, old_url = settings.get("new_url"), settings.get("old_url")
+        if not new_url:
+            raise HTTPException(400, "Set the new app's URL first (Parity settings).")
+        for u in (old_url, new_url):   # the allow-list may have changed since the URL was saved
+            err = parity.check_target(u)
+            if err:
+                raise HTTPException(400, err)
+        if await db.parity_replays.find_one({"plan_id": p["_id"], "status": {"$in": ["queued", "running"]}}):
+            raise HTTPException(409, "A replay is already running for this plan.")
+        q: dict = {"plan_id": p["_id"], "side": "old", "entry_id": {"$in": body.entry_ids} if body.entry_ids else {"$ne": None}}
+        if not body.include_unsafe:
+            q["method"] = {"$in": sorted(parity.SAFE_METHODS)}
+        recs, seen = [], set()
+        async for r in db.parity_recordings.find(q).sort("at", 1):
+            k = parity.request_key(r)
+            if k not in seen:
+                seen.add(k)
+                recs.append(r)
+            if len(recs) >= body.limit:
+                break
+        if not recs:
+            raise HTTPException(400, "No old-app recordings to replay" + ("" if body.include_unsafe else " (only GET, HEAD and OPTIONS are replayed unless you allow others)") + ".")
+        summary = await recording_summary(p)
+        sql_of = {e["entry_id"]: {"old": e["sql"]["old"], "new": e["sql"]["new"]} for e in summary["entries"] if e.get("sql") and e["old"] and e["new"]}
+        entries = {e["entry_id"]: e for e in await plan_entries(p)}
+        rules = parity.clean_rules(settings.get("rules"))
+        doc = {"plan_id": p["_id"], "status": "queued", "old_url": old_url, "new_url": new_url, "mode": "live" if old_url else "recorded",
+               "include_unsafe": body.include_unsafe, "requests": len(recs), "rules": rules, "started_at": ctx.now(), "started_by": user["name"]}
+        rid = str((await db.parity_replays.insert_one(doc)).inserted_id)
+        REPLAY_PROGRESS[rid] = {"done": 0, "total": len(recs)}
+        await ctx.audit(user, "migration.parity_replay", p["name"], {"replay": rid, "requests": len(recs), "old": old_url, "new": new_url, "unsafe": body.include_unsafe})
+        masker = recorder.Masker(p.get("recorder"))
+        norm = parity.Normaliser(rules)
+
+        def job() -> list[dict]:
+            out = []
+            with httpx.Client(timeout=30, follow_redirects=False, verify=False) as client:   # test environments, often with development certificates
+                for r in recs:
+                    if old_url:
+                        old = parity.send(client, old_url, r)
+                    else:
+                        resp = r.get("response") or {}
+                        old = {"status": r.get("status"), "headers": resp.get("headers"), "content_type": resp.get("content_type"),
+                               "body": resp.get("body"), "truncated": resp.get("truncated"), "size": resp.get("size"), "recorded": True}
+                    new = parity.send(client, new_url, r)
+                    if not old_url and new.get("body"):
+                        new["body"] = masker.body(new["body"], new.get("content_type"))   # the recorded body was masked: mask the new one the same way
+                    res = parity.compare(old, new, norm, sql_of.get(r["entry_id"]))
+                    for side in (old, new):
+                        if side.get("body"):
+                            side["body"] = masker.body(side["body"], side.get("content_type"))
+                    out.append({"route": r["entry_id"], "recording_id": r["_id"],
+                                "request": {"method": r["method"], "path": r["path"], "query": r.get("query")},
+                                "old": parity.excerpt(old), "new": parity.excerpt(new), **res})
+                    REPLAY_PROGRESS[rid]["done"] += 1
+            return out
+
+        async def background():
+            await db.parity_replays.update_one({"_id": ObjectId(rid)}, {"$set": {"status": "running"}})
+            try:
+                results = await asyncio.to_thread(job)
+                stamp = ctx.now()
+                if results:
+                    await db.parity_results.insert_many([{**x, "plan_id": p["_id"], "replay_id": ObjectId(rid), "at": stamp,
+                                                          "entry_label": (entries.get(x["route"]) or {}).get("label")} for x in results])
+                routes: dict = {}
+                for x in results:
+                    g = routes.setdefault(x["route"], {"entry_id": x["route"], "label": (entries.get(x["route"]) or {}).get("label"),
+                                                       "route": (entries.get(x["route"]) or {}).get("route"), "wave": (entries.get(x["route"]) or {}).get("wave"),
+                                                       "total": 0, "equal": 0, "failed_checks": {}})
+                    g["total"] += 1
+                    g["equal"] += 1 if x["equal"] else 0
+                    for k, v in x["checks"].items():
+                        if v is False:
+                            g["failed_checks"][k] = g["failed_checks"].get(k, 0) + 1
+                for g in routes.values():
+                    g["score"] = round(100 * g["equal"] / g["total"], 1)
+                    g["green"] = g["score"] >= rules["threshold"]
+                rows = sorted(routes.values(), key=lambda g: (g["score"], g["label"] or ""))
+                total = len(results)
+                await db.parity_replays.update_one({"_id": ObjectId(rid)}, {"$set": {
+                    "status": "succeeded", "finished_at": ctx.now(), "routes": rows, "equal": sum(1 for x in results if x["equal"]), "total": total,
+                    "score": round(100 * sum(1 for x in results if x["equal"]) / total, 1) if total else None,
+                    "green_routes": sum(1 for g in rows if g["green"])}})
+            except Exception as e:  # noqa: BLE001
+                await db.parity_replays.update_one({"_id": ObjectId(rid)}, {"$set": {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500], "finished_at": ctx.now()}})
+            finally:
+                REPLAY_PROGRESS.pop(rid, None)
+
+        task = asyncio.create_task(background())
+        RUN_TASKS.add(task)
+        task.add_done_callback(RUN_TASKS.discard)
+        return replay_out(await db.parity_replays.find_one({"_id": ObjectId(rid)}))
+
+    @router.get("/plans/{plan_id}/parity/replays")
+    async def list_replays(plan_id: str):
+        await enabled()
+        p = await load_plan(plan_id)
+        return [replay_out(r) async for r in ctx.get_db().parity_replays.find({"plan_id": p["_id"]}, {"routes": 0}).sort("started_at", -1).limit(50)]
+
+    @router.get("/parity/replays/{replay_id}")
+    async def get_replay(replay_id: str):
+        await enabled()
+        r = await ctx.get_db().parity_replays.find_one({"_id": oid(replay_id, "replay")})
+        if not r:
+            raise HTTPException(404, "That replay does not exist.")
+        return replay_out(r)
+
+    def result_out(r: dict, full: bool) -> dict:
+        out = {k: v for k, v in r.items() if k not in ("_id", "plan_id", "replay_id", "recording_id")}
+        out.update({"id": str(r["_id"]), "replay_id": str(r["replay_id"]) if r.get("replay_id") else None,
+                    "recording_id": str(r["recording_id"]) if r.get("recording_id") else None, "at": ctx.iso(r.get("at"))})
+        if not full:
+            for side in ("old", "new"):
+                if isinstance(out.get(side), dict):
+                    out[side] = {k: v for k, v in out[side].items() if k != "body"}
+        return out
+
+    @router.get("/plans/{plan_id}/parity")
+    async def list_parity(plan_id: str, replay_id: str | None = None, route: str | None = None, failed: bool = False, limit: int = 200):
+        await enabled()
+        p = await load_plan(plan_id)
+        q: dict = {"plan_id": p["_id"]}
+        if replay_id:
+            q["replay_id"] = oid(replay_id, "replay")
+        if route:
+            q["route"] = route
+        if failed:
+            q["equal"] = False
+        cur = ctx.get_db().parity_results.find(q, {"old.body": 0, "new.body": 0}).sort("at", -1).limit(max(1, min(limit, 1000)))
+        return [result_out(r, False) async for r in cur]
+
+    @router.get("/parity/results/{result_id}")
+    async def get_parity_result(result_id: str):
+        await enabled()
+        r = await ctx.get_db().parity_results.find_one({"_id": oid(result_id, "parity result")})
+        if not r:
+            raise HTTPException(404, "That result does not exist.")
+        return result_out(r, True)
 
     return router

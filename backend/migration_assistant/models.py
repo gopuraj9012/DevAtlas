@@ -23,7 +23,8 @@ COLLECTIONS = {
     "migration_plans": [[("codebase", 1)], [("status", 1), ("updated_at", -1)]],
     "migration_items": [[("plan_id", 1), ("wave", 1), ("status", 1)], [("plan_id", 1), ("entry_id", 1)]],
     "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
-    "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)]],
+    "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)], [("replay_id", 1), ("route", 1)]],
+    "parity_replays": [[("plan_id", 1), ("started_at", -1)]],
     "parity_sql": [[("plan_id", 1), ("recording_id", 1), ("t", 1)]],
     "parity_recordings": [[("plan_id", 1), ("entry_id", 1), ("side", 1)], [("plan_id", 1), ("rid", 1)], [("plan_id", 1), ("at", -1)]],
 }
@@ -79,6 +80,25 @@ class RecorderRules(BaseModel):
 class RecordingsIn(BaseModel):
     content: str = Field(min_length=2, max_length=50_000_000, description="JSON lines written by the DevAtlas recorder")
     file_name: str | None = Field(default=None, max_length=200)
+
+
+class ParityRulesIn(BaseModel):
+    compare_headers: list[str] | None = Field(default=None, max_length=60)
+    body_patterns: list[str] | None = Field(default=None, max_length=60)
+    ignore_json_paths: list[str] | None = Field(default=None, max_length=60)
+    threshold: int | None = Field(default=None, ge=50, le=100)
+
+
+class ParitySettingsIn(BaseModel):
+    old_url: str | None = Field(default=None, max_length=300)
+    new_url: str | None = Field(default=None, max_length=300)
+    rules: ParityRulesIn | None = None
+
+
+class ReplayIn(BaseModel):
+    entry_ids: list[str] = Field(default_factory=list, max_length=2000)
+    include_unsafe: bool = False      # also replay POST/PUT/DELETE (they change data in the test environment)
+    limit: int = Field(default=200, ge=1, le=2000)
 
 
 class PullRequestIn(BaseModel):

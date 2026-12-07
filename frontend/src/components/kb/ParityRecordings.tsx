@@ -52,7 +52,7 @@ function RulesDialog({ plan, onClose }: { plan: MigrationPlan; onClose: () => vo
   );
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title="Personal data masking" description="The recorder masks these before it writes a line, and DevAtlas masks them again on import. One entry per line." className="max-h-[90vh] max-w-[640px] overflow-y-auto">
+      <DialogContent title="Personal data masking" description="The recorder masks these before it writes a line, and DevAtlas masks them again on import. One entry per line." className="max-h-[90vh] w-[min(94vw,640px)] overflow-y-auto">
         {f ? (
           <div className="space-y-3">
             {box("mask_headers", "Headers", "Header names whose whole value is replaced by ***.")}
@@ -76,7 +76,7 @@ function RecordingList({ plan, entry, onClose }: { plan: MigrationPlan; entry: {
   const r = one.data;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title={entry.id ? entry.label : "Requests that match no entry point"} description="Masked request and response pairs, newest first." className="max-h-[90vh] max-w-[980px] overflow-y-auto">
+      <DialogContent title={entry.id ? entry.label : "Requests that match no entry point"} description="Masked request and response pairs, newest first." className="max-h-[90vh] w-[min(94vw,980px)] overflow-y-auto">
         <div className="grid gap-3 md:grid-cols-[320px_1fr]">
           <ul className="max-h-[60vh] space-y-1 overflow-auto text-[12.5px]">
             {(list.data ?? []).map((x) => (

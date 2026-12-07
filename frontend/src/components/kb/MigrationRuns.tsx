@@ -111,7 +111,7 @@ function RunDetail({ runId, canEdit, onClose }: { runId: string; canEdit: boolea
   const hasBranch = !!r?.commit && r.status !== "discarded";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title={r ? `Run on ${r.branch}` : "Run"} description={r ? `${r.steps.map((s) => STEP_LABEL[s]).join(", ")}. Started ${r.started_at ? timeAgo(r.started_at) : ""} by ${r.started_by}.` : ""} className="max-w-[980px]">
+      <DialogContent title={r ? `Run on ${r.branch}` : "Run"} description={r ? `${r.steps.map((s) => STEP_LABEL[s]).join(", ")}. Started ${r.started_at ? timeAgo(r.started_at) : ""} by ${r.started_by}.` : ""} className="w-[min(94vw,980px)]">
         {!r ? <p className="text-[13px] text-muted-foreground">Loading…</p> : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -212,7 +212,7 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
       ) : <p className="mt-3 text-[12.5px] text-muted-foreground">No runs yet.</p>}
       {openRun && <RunDetail runId={openRun} canEdit={canEdit} onClose={() => setOpenRun(null)} />}
       <Dialog open={start} onOpenChange={setStart}>
-        <DialogContent title="Start a run" description="Changes are made on a new branch in a separate worktree, then built. Nothing is pushed until you choose Open pull request." className="max-h-[90vh] max-w-[640px] overflow-y-auto">
+        <DialogContent title="Start a run" description="Changes are made on a new branch in a separate worktree, then built. Nothing is pushed until you choose Open pull request." className="max-h-[90vh] w-[min(94vw,640px)] overflow-y-auto">
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); go.mutate(); }}>
             <div><Label htmlFor="run-path">Solution folder on this machine</Label>
               <Input id="run-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\\Users\\you\\source\\repos\\MyApp" className="font-mono" />
