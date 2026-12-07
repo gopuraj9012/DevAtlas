@@ -453,7 +453,7 @@ export interface RecordingSummary {
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "characterize" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -472,6 +472,7 @@ export interface MigrationRun {
     leftovers?: { file: string; count: number; errors: { line: number; code: string; message: string }[] }[] | null;
     rewrite_stats?: { files: number; files_changed: number; lines: number; rewrites: number; todos: number } | null;
     recorder?: { proxy: string; old_url: string | null; web_projects: string[] } | null;
+    characterization?: { projects: string[]; cases: number | null; notes: string[] } | null;
   } | null;
 }
 export interface MigrationStrategy {

@@ -215,10 +215,11 @@ def test_convert_run_api(client, maintainer, member, convert_ctx):
     # a later run can start from this run's branch; a bad base is refused
     bad = client.post(f"/api/migration/plans/{pid}/runs", json={**body, "base_run_id": "0" * 24}, **{H: maintainer[H]})
     assert bad.status_code == 400
-    again = client.post(f"/api/migration/plans/{pid}/runs", json={**body, "base_run_id": run["id"]}, **{H: maintainer[H]})
+    again = client.post(f"/api/migration/plans/{pid}/runs", json={**body, "steps": ["characterize"], "base_run_id": run["id"]}, **{H: maintainer[H]})
     assert again.status_code == 200, again.text
     second = _wait(client, again.json()["id"], maintainer[H])
     assert second["base_branch"] == run["branch"] and second["status"] in ("succeeded", "no_changes")
+    assert any("import recordings first" in n for r in second["results"] for n in r["notes"])   # 4.4 needs old-app recordings
 
 
 def test_build_leftovers_become_work_items(client, maintainer, member, convert_ctx, monkeypatch):

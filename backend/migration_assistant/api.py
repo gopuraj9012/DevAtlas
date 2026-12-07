@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from . import parity, planner, recorder, runner, workspace
+from . import characterize, parity, planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
 from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
@@ -395,6 +395,13 @@ def build_router(ctx: Context) -> APIRouter:
                 raise HTTPException(400, "The base run has no branch to start from (it made no changes or was discarded).")
             start = base_run["branch"]
         converting = bool(runner.NET10_STEPS & set(body.steps))
+        char_input = None
+        if "characterize" in body.steps:   # 4.4: the old app's recorded answers become tests for the new app
+            recs = await db.parity_recordings.find({"plan_id": p["_id"], "side": "old", "entry_id": {"$ne": None}, "method": {"$in": sorted(parity.SAFE_METHODS)}},
+                                                   {"_id": 0, "plan_id": 0, "sql": 0, "sql_objects": 0}).sort("at", 1).to_list(5000)
+            entries = await plan_entries(p)
+            char_input = {"recordings": recs, "entries": entries, "parity_rules": (p.get("parity") or {}).get("rules"),
+                          "count": sum(len(v) for v in characterize.cases(recs, {e["entry_id"]: e["label"] for e in entries}).values())}
         wave_of = {s["path"]: s.get("wave") for s in strategies}
         run_key = secrets.token_hex(4)
         plan_key = re.sub(r"[^a-z0-9-]+", "-", p["codebase"].lower()).strip("-") or "plan"
@@ -416,7 +423,7 @@ def build_router(ctx: Context) -> APIRouter:
 
         def job() -> dict:
             out: dict = {"status": "running"}
-            state: dict = {"recorder_rules": p.get("recorder")}
+            state: dict = {"recorder_rules": p.get("recorder"), "characterize": char_input}
             try:
                 info = runner.prepare(rid, plan_key, src, branch, start)
                 out["workspace"] = info
@@ -426,7 +433,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):

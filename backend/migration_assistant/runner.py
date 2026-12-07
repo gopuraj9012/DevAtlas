@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import convert, net10, recorder, workspace
+from . import characterize, convert, net10, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "build_fix"]
-NET10_STEPS = {"scaffold", "rewrite", "recorder", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "characterize", "build_fix"]
+NET10_STEPS = {"scaffold", "rewrite", "recorder", "characterize", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -250,6 +250,16 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                 state["net10_targets"] = list(dict.fromkeys(known + [t for t in targets if t.endswith(recorder.RECORDER_DIR + ".csproj")]))
                 state["recorder"] = {"proxy": f"{net10.OUT_DIR}/{recorder.RECORDER_DIR}", "old_url": recorder.old_app_url(base, projects),
                                      "web_projects": [t for t in targets if not t.endswith(recorder.RECORDER_DIR + ".csproj")]}
+        elif step == "characterize":
+            c = state.get("characterize") or {}
+            ch, nt, targets = characterize.add_characterization(base, c.get("recordings") or [], c.get("entries") or [], c.get("parity_rules"), state.get("recorder_rules"))
+            changed += ch
+            notes += nt
+            if targets:
+                known = state.get("net10_targets") or ([str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))
+                                                        if not p.parent.name.endswith(characterize.SUFFIX) and "/bin/" not in p.as_posix() and "/obj/" not in p.as_posix()])
+                state["net10_targets"] = list(dict.fromkeys(known + targets))
+                state["characterization"] = {"projects": targets, "cases": c.get("count"), "notes": nt}
         elif step == "build_fix":
             targets = state.get("net10_targets") or [str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))] if (base / net10.OUT_DIR).is_dir() else []
             if not targets:

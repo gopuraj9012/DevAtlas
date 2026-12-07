@@ -374,3 +374,9 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - Finished replays add `routes[{entry_id, label, route, wave, total, equal, score, green, failed_checks{status|headers|body|sql: n}}]`, `equal`, `total`, `score`, `green_routes`.
 - `GET /api/migration/plans/{id}/parity/replays` (latest 50, without routes), `GET /api/migration/parity/replays/{id}`.
 - `GET /api/migration/plans/{id}/parity?replay_id&route&failed&limit` and `GET /api/migration/parity/results/{id}`: `{route, recording_id, replay_id, request{method,path,query}, old, new (status, content_type, size, ms, error, key headers, masked body ≤ 60 KB), equal, checks{status, headers, body (null = not compared), sql?}, diffs[{check, detail, diff?}]}`.
+
+## Migration assistant (phase 4.4: characterization tests)
+
+- New run step `characterize` (after `recorder`, before `build_fix`; a .NET 10 step). The API passes the plan's old-app recordings (GET/HEAD/OPTIONS, matched to an entry point), entry points, parity rules and masking rules to the runner.
+- Writes `src.net10/<Web>.Characterization/{<Web>.Characterization.csproj, CharacterizationTests.cs, characterization-rules.json, Snapshots/<entry>.json}` next to each .NET 10 web project (entries placed by project name). A case: `{name, entry, method, path, query, headers, body, bodyContentType, status, contentType, location, expected, compareBody}`; one per distinct request, at most 25 per entry; binary, truncated and HEAD responses compare status and headers only.
+- The test project is added to `net10_targets` (built by build_fix, not run). Run results add `net10.characterization {projects[], cases, notes[]}`.
