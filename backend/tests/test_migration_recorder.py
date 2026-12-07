@@ -268,3 +268,123 @@ def test_runner_recorder_step(tmp_path, monkeypatch):
     assert state["recorder"]["web_projects"] == ["src.net10/Shop.Web/Shop.Web.csproj"]
     settings = json.loads((base / "src.net10/Shop.Web/appsettings.json").read_text(encoding="utf-8"))
     assert settings["DevAtlas"]["Recorder"]["MaskFields"] == ["password"]
+
+
+# ------------------------------------------------------------------ 4.2 SQL capture
+
+def test_sql_objects_and_surface():
+    q = "SELECT o.Id FROM [dbo].[Orders] o JOIN Shop.dbo.Customers c ON c.Id = o.CustomerId WHERE c.Email = 'a@b.co'; INSERT INTO #t SELECT 1 FROM sys.objects; EXEC dbo.usp_Log @m = 1"
+    assert recorder.sql_objects(q) == ["customers", "orders", "usp_log"]
+    assert recorder.sql_objects("exec sp_executesql N'UPDATE [sales].[Invoice] SET Total = @p0', N'@p0 int', @p0 = 1") == ["sales.invoice"]
+    assert recorder.sql_objects("dbo.usp_GetOrder", "StoredProcedure") == ["usp_getorder"]
+    assert recorder.sql_objects("-- FROM Ghost\nSELECT 'FROM Fake' FROM Real") == ["real"]
+    assert recorder.expected_objects(["read dbo.Orders", "exec usp_GetOrder", "write #tmp"]) == ["orders", "usp_getorder"]
+    m = recorder.Masker(None)
+    assert m.sql("SELECT * FROM Users WHERE Email = N'jane@x.com' AND Id = 3") == "SELECT * FROM Users WHERE Email = '?' AND Id = 3"
+
+
+def test_sql_events_are_linked_by_time():
+    recs = [{"at": "2026-12-07T10:00:00.0000000+00:00", "duration_ms": 100}, {"at": "2026-12-07T10:00:00.050Z", "duration_ms": 20},
+            {"at": "2026-12-07T10:00:05Z", "duration_ms": 10}]
+    t = recorder.parse_time
+    events = [{"t": t("2026-12-07T10:00:00.030Z")}, {"t": t("2026-12-07T10:00:00.060Z")}, {"t": t("2026-12-07T10:00:05.100Z")},
+              {"t": t("2026-12-07T10:01:00Z")}, {"t": None}]
+    assert recorder.assign_sql(recs, events) == {0: 0, 1: 1, 2: 2}
+    ev = recorder.clean_sql_event({"kind": "sql", "side": "old", "at": "2026-12-07T10:00:00.030Z", "text": "EXEC usp_Find @name = 'jane'",
+                                   "type": "StoredProcedure", "object": "usp_Find", "duration_us": 1500}, recorder.Masker(None))
+    assert ev["text"] == "EXEC usp_Find @name = '?'" and ev["objects"] == ["usp_find"] and ev["type"] == "StoredProcedure"
+    lines, sql = [json.dumps({"kind": "sql", "side": "old", "text": "SELECT 1", "at": "x"}), json.dumps({"side": "old", "method": "GET", "path": "/"})], []
+    recs2, problems = recorder.parse_lines("\n".join(lines), sql)
+    assert len(recs2) == 1 and len(sql) == 1 and not problems
+
+
+def test_sql_import_and_summary(client, maintainer, member, rec_ctx, db):
+    from bson import ObjectId
+    pid = rec_ctx["plan"]["id"]
+    items = client.get(f"/api/migration/plans/{pid}/items", **{H: member[H]}).json()
+    home = next(i for i in items if i["kind"] == "entry_point" and i["title"].startswith("HomeController.Index"))
+    db.migration_items.update_one({"_id": ObjectId(home["id"])}, {"$set": {"detail.touches": ["read dbo.Orders", "read dbo.Customers"]}})
+    new = json.dumps({"id": "s-n1", "side": "new", "at": "2026-12-07T10:00:00Z", "method": "GET", "path": "/", "status": 200, "duration_ms": 30,
+                      "route": {"controller": "Home", "action": "Index"},
+                      "sql": [{"text": "SELECT * FROM dbo.Orders WHERE Email = 'jane@x.com'", "type": "Text", "params": ["@id"], "ms": 1.2}]})
+    old = json.dumps({"id": "s-o1", "side": "old", "at": "2026-12-07T10:00:00.0000000+00:00", "method": "GET", "path": "/", "status": 200, "duration_ms": 40})
+    xe = "\n".join(json.dumps({"v": 1, "kind": "sql", "side": "old", "at": at, "text": text, "type": "Text", "duration_us": 900})
+                   for at, text in [("2026-12-07T10:00:00.010Z", "SELECT * FROM Orders"), ("2026-12-07T10:00:00.020Z", "SELECT * FROM AuditLog"),
+                                    ("2026-12-07T11:00:00Z", "SELECT * FROM Lonely")])
+    d = client.post(f"/api/migration/plans/{pid}/recordings", json={"content": xe}, **{H: maintainer[H]}).json()
+    assert d["sql_events"] == 3 and d["sql_linked"] == 0 and d["imported"] == 0      # no old recordings yet
+    d = client.post(f"/api/migration/plans/{pid}/recordings", json={"content": new + "\n" + old}, **{H: maintainer[H]}).json()
+    assert d["imported"] == 2 and d["sql_linked"] == 2
+    again = client.post(f"/api/migration/plans/{pid}/recordings", json={"content": xe}, **{H: maintainer[H]}).json()
+    assert again["sql_events"] == 0 and again["duplicates"] == 3
+    s = client.get(f"/api/migration/plans/{pid}/recordings/summary", **{H: member[H]}).json()
+    row = next(e for e in s["entries"] if e["entry_id"] == home["entry_id"])
+    assert row["sql"] == {"expected": ["customers", "orders"], "old": ["auditlog", "orders"], "new": ["orders"], "only_old": ["auditlog"], "only_new": [],
+                          "unexpected": ["auditlog"], "not_seen": ["customers"]}
+    assert s["sql_events"] == 3 and s["sql_unlinked"] == 1
+    newrec = client.get(f"/api/migration/plans/{pid}/recordings?entry_id={home['entry_id']}&side=new", **{H: member[H]}).json()[0]
+    full = client.get(f"/api/migration/recordings/{newrec['id']}", **{H: member[H]}).json()
+    assert full["sql"][0]["text"] == "SELECT * FROM dbo.Orders WHERE Email = '?'" and full["sql"][0]["objects"] == ["orders"]
+    client.delete(f"/api/migration/plans/{pid}/recordings", **{H: maintainer[H]})
+    assert db.parity_sql.count_documents({}) == 0
+
+
+def _localdb() -> str | None:
+    if os.name != "nt" or not shutil.which("sqllocaldb") or os.environ.get("DEVATLAS_SKIP_DOTNET"):
+        return None
+    p = subprocess.run(["sqllocaldb", "start", "MSSQLLocalDB"], capture_output=True, text=True)
+    return r"Server=(localdb)\MSSQLLocalDB;Database=master;Integrated Security=true;TrustServerCertificate=true" if p.returncode == 0 else None
+
+
+SQL_APP = """using DevAtlas.Migration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
+
+var builder = WebApplication.CreateBuilder(args);
+var app = builder.Build();
+app.UseDevAtlasRecorder();
+app.MapGet("/q", async () => {
+    await using var c = new SqlConnection(app.Configuration["Db"]);
+    await c.OpenAsync();
+    await using var cmd = new SqlCommand("SELECT COUNT(*) FROM sys.databases WHERE name = 'jane@contoso.com' OR name = @n", c);
+    cmd.Parameters.AddWithValue("@n", "secret-value");
+    return Results.Ok(await cmd.ExecuteScalarAsync());
+});
+app.Run();
+"""
+
+
+def test_new_app_sql_capture_on_localdb(tmp_path):
+    conn = _localdb()
+    if not conn or not shutil.which("dotnet"):
+        pytest.skip("SQL Server LocalDB or dotnet not available")
+    app = tmp_path / "SqlApp"
+    (app / "DevAtlas.Migration").mkdir(parents=True)
+    (app / "SqlApp.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>{net10.TFM}</TargetFramework></PropertyGroup>
+<ItemGroup><PackageReference Include="Microsoft.Data.SqlClient" Version="{recorder.SQLCLIENT_VERSION}" /></ItemGroup></Project>""", encoding="utf-8")
+    (app / "Program.cs").write_text(SQL_APP, encoding="utf-8")
+    (app / "DevAtlas.Migration/ParityRecorder.cs").write_text(recorder.RECORDER_CS, encoding="utf-8")
+    (app / "appsettings.json").write_text(json.dumps({"Db": conn, "DevAtlas": {"Recorder": recorder.recorder_settings("new", None, True)}}), encoding="utf-8")
+    b = subprocess.run(["dotnet", "build", str(app / "SqlApp.csproj"), "-nologo", "-v", "q", "-clp:NoSummary;ErrorsOnly"], capture_output=True, text=True, timeout=600)
+    if b.returncode != 0 and ("NU1101" in b.stdout or "NU1301" in b.stdout):
+        pytest.skip("NuGet is not reachable")
+    assert b.returncode == 0, b.stdout[-3000:]
+    port = _free_port()
+    proc = subprocess.Popen(["dotnet", "run", "--no-build", "--urls", f"http://127.0.0.1:{port}"], cwd=app, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(120):
+            try:
+                r = httpx.get(f"http://127.0.0.1:{port}/q", timeout=30)
+                break
+            except httpx.HTTPError:
+                time.sleep(0.5)
+        assert r.status_code == 200, r.text
+        time.sleep(1)
+    finally:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    text = next((app / "parity-recordings").glob("recordings-new-*.jsonl")).read_text(encoding="utf-8")
+    line = json.loads(text.splitlines()[-1])
+    sql = line["sql"]
+    assert len(sql) == 1 and sql[0]["text"] == "SELECT COUNT(*) FROM sys.databases WHERE name = '?' OR name = @n"
+    assert sql[0]["params"] == ["@n"] and sql[0]["ms"] is not None and "secret-value" not in text and "jane@" not in text

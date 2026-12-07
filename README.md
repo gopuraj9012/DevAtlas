@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 4 of 6, step 4.1)
+### Migration assistant (phase 4 of 6)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -179,6 +179,8 @@ DevAtlas never edits your folder. In a git repository it adds a **worktree** on 
 DevAtlas matches each request to an entry point: by the controller and action the .NET 10 app routed to, by the entry point's route template, or for the old app by the path the new app served for the same entry point (so `/` finds the default route's action). The table shows per entry point how many requests each side recorded and their status codes; click a row for the masked requests and responses.
 
 **Personal data is masked before anything is written**, and again on import. **Masking** sets the rules per plan: header names (Authorization, Cookie and Set-Cookie by default), field names in query strings, forms and JSON (a field is masked when its name contains an entry, so `password` also covers `ConfirmPassword`), and value patterns (e-mail addresses, card numbers). Run the recorder step again after changing them. Static files are not recorded and bodies stop at 64 KB. Record in test environments only.
+
+**SQL capture** (phase 4.2) adds the SQL each request ran. The .NET 10 app records it itself (SqlClient diagnostics, so ADO.NET, Dapper, EF Core and EF6 on SQL Server). For the old app, the recorder step writes `DevAtlas.Recorder/sql/parity-xevents.sql`, an Extended Events session for the test SQL Server (database taken from `Web.config`); after recording, `dotnet run -- xevents "<connection string>"` in `DevAtlas.Recorder` exports it to `parity-recordings/sql-old-*.jsonl`, which you import like the other files. DevAtlas links each old-app statement to the request that was running at that moment. String literals become `'?'` and parameter values are never recorded. The table's **SQL** column shows, per entry point, tables and procedures used only by the old or only by the new app, ones missing from the code map's database surface, and code-map ones never seen.
 
 The full plan (replay and compare, YARP cut-over) is in the project's Migration Assistant plan doc; later phases build on these records.
 

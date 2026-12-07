@@ -432,10 +432,12 @@ export interface ParityRecording {
   endpoint: string | null; route_pattern: string | null; route: Record<string, string> | null; error: string | null;
   entry_id: string | null; entry_label: string | null; matched_by: "route_values" | "template" | "learned" | null; file_name: string | null; imported_at: string | null; imported_by: string;
   request?: RecordingPart; response?: RecordingPart; response_size?: number | null; response_type?: string | null;
+  sql?: { text: string; type: string; params: string[]; ms: number | null; objects: string[] }[]; sql_objects?: string[];
 }
 export interface RecordingSummary {
-  total: number; entry_points: number; covered_both: number; recorded_any: number; unmatched: { old: number; new: number };
-  entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null }[];
+  total: number; entry_points: number; covered_both: number; recorded_any: number; unmatched: { old: number; new: number }; sql_events?: number; sql_unlinked?: number;
+  entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
+    sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
 export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";

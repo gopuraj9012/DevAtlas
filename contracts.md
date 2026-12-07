@@ -359,3 +359,10 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - `GET /api/migration/plans/{id}/recordings/summary` → `{total, entry_points, covered_both, recorded_any, unmatched {old, new}, entries[{entry_id, label, route, old, new, statuses {old {code: n}, new {...}}, last_at}]}`.
 - `GET /api/migration/plans/{id}/recordings?entry_id=&side=old|new&unmatched=true&limit=100` → recordings without bodies. `GET /api/migration/recordings/{id}` → with `request` and `response`. `DELETE /api/migration/plans/{id}/recordings` (maintainer) → `{removed}`.
 - Collection `parity_recordings`; plan counts gain `recordings`; deleting a plan removes them. Audit: `migration.recorder_rules`, `migration.recordings_import`, `migration.recordings_clear`.
+
+## Migration assistant (phase 4.2: SQL capture)
+
+- New-app recording lines gain `sql[{text, type: Text|StoredProcedure, params[] (names only), ms}]` (SqlClient diagnostics; `DevAtlas:Recorder:CaptureSql`, default true). String literals are `'?'`.
+- Old-app SQL comes from the Extended Events export (`dotnet run -- xevents "<conn>"` in DevAtlas.Recorder): lines `{v: 1, kind: "sql", side: "old", at, text, type, object, duration_us, database, app}`, imported through the same `POST .../recordings` (response adds `sql_events`, `sql_linked`). Stored in `parity_sql`; each is linked to the old recording running at its time (start − 50 ms … start + duration + 250 ms, latest start first) and appended to that recording's `sql`.
+- Recordings carry `sql[{text, type, params, ms, objects[]}]` and `sql_objects[]` (normalised names: brackets, database and `dbo.` dropped, lower case; temp tables, variables and `sys.` ignored).
+- Summary entries gain `sql {expected (from the item's database surface), old, new, only_old, only_new, unexpected, not_seen}`; the summary adds `sql_events` and `sql_unlinked`.

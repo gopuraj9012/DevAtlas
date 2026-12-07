@@ -18,6 +18,20 @@ function Statuses({ s }: { s: Record<string, number> }) {
   return <>{keys.map((k) => <span key={k} className={k.startsWith("2") || k.startsWith("3") ? "mr-1.5" : "mr-1.5 text-red-600"}>{k}×{s[k]}</span>)}</>;
 }
 
+function SqlCell({ s }: { s?: NonNullable<RecordingSummary["entries"][number]["sql"]> }) {
+  if (!s || (!s.old.length && !s.new.length && !s.expected.length)) return <span className="text-muted-foreground">–</span>;
+  const diff = s.only_old.length + s.only_new.length;
+  return (
+    <div className="space-y-0.5">
+      {(s.old.length > 0 || s.new.length > 0) && <div>{Math.max(s.old.length, s.new.length)} objects{diff ? <span className="text-red-600"> · {diff} differ</span> : s.old.length && s.new.length ? <span className="text-emerald-600"> · same</span> : null}</div>}
+      {s.only_old.length > 0 && <div className="text-red-600" title="Used by the old app, not by the new one">old only: {s.only_old.join(", ")}</div>}
+      {s.only_new.length > 0 && <div className="text-red-600" title="Used by the new app, not by the old one">new only: {s.only_new.join(", ")}</div>}
+      {s.unexpected.length > 0 && <div className="text-amber-600" title="Not in the code map's database surface for this entry point">not in the code map: {s.unexpected.join(", ")}</div>}
+      {s.not_seen.length > 0 && <div className="text-muted-foreground" title="In the code map, never seen in the recordings">not seen: {s.not_seen.join(", ")}</div>}
+    </div>
+  );
+}
+
 function RulesDialog({ plan, onClose }: { plan: MigrationPlan; onClose: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["migration", "recorder", plan.id], queryFn: () => api<{ rules: RecorderRules; defaults: RecorderRules }>(`/migration/plans/${plan.id}/recorder`) });
@@ -81,6 +95,12 @@ function RecordingList({ plan, entry, onClose }: { plan: MigrationPlan; entry: {
                 {r[part]?.body && <pre className="mt-1 max-h-[260px] overflow-auto whitespace-pre-wrap break-all rounded-md bg-secondary/50 p-2 text-[11.5px]">{r[part]!.body}</pre>}
                 {r[part]?.truncated && <p className="text-[11.5px] text-muted-foreground">Body cut at the recorder's MaxBodyBytes.</p>}
               </div>))}
+            {r && (r.sql ?? []).length > 0 && (
+              <div><div className="font-medium">SQL ({r.sql!.length})</div>
+                <ol className="mt-1 list-decimal space-y-1 pl-5 font-mono text-[11.5px]">{r.sql!.map((q, i) => (
+                  <li key={i}><span className="whitespace-pre-wrap break-all">{q.text}</span>
+                    <div className="font-sans text-muted-foreground">{q.type === "StoredProcedure" ? "procedure · " : ""}{q.objects.join(", ") || "no tables"}{q.ms != null ? ` · ${q.ms} ms` : ""}</div></li>))}</ol></div>
+            )}
           </div>
         </div>
       </DialogContent>
@@ -110,7 +130,7 @@ export function ParityRecordings({ plan, canEdit }: { plan: MigrationPlan; canEd
     <Card className="p-4">
       <div className="flex flex-wrap items-start gap-2">
         <div><h2 className="flex items-center gap-1.5 font-semibold"><Radio className="h-4 w-4" /> Request recordings</h2>
-          <p className="max-w-[760px] text-[12.5px] text-muted-foreground">Real request and response pairs per entry point, from the old app (through the generated YARP recorder) and from the .NET 10 app (recorder middleware). Run the <span className="font-medium">Add the request recorder</span> step, start both apps in a test environment with recording on, use them, then import the <span className="font-mono">parity-recordings/*.jsonl</span> files here. Personal data is masked before it is written. The replay and comparison (phase 4.3) work from these.</p></div>
+          <p className="max-w-[760px] text-[12.5px] text-muted-foreground">Real request and response pairs per entry point, from the old app (through the generated YARP recorder) and from the .NET 10 app (recorder middleware). Run the <span className="font-medium">Add the request recorder</span> step, start both apps in a test environment with recording on, use them, then import the <span className="font-mono">parity-recordings/*.jsonl</span> files here. Each line can carry the SQL the request ran (the .NET 10 app records its own; the old app's comes from the Extended Events export). Personal data is masked before it is written.</p></div>
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" onClick={() => setRules(true)} disabled={!canEdit}><Shield /> Masking</Button>
           {canEdit && <>
@@ -122,16 +142,18 @@ export function ParityRecordings({ plan, canEdit }: { plan: MigrationPlan; canEd
       {s && s.total > 0 ? (
         <>
           <p className="mt-3 text-[12.5px]">{s.total} recordings. {s.covered_both} of {s.entry_points} entry points recorded on both old and new, {s.recorded_any} on at least one side.
+            {(s.sql_events ?? 0) > 0 && <> {s.sql_events} old-app SQL statements imported{s.sql_unlinked ? `, ${s.sql_unlinked} not linked to a request (import the matching old-app recordings)` : ""}.</>}
             {unmatched > 0 && <> <button className="text-primary underline-offset-2 hover:underline" onClick={() => setEntry({ id: null, label: "" })}>{unmatched} match no entry point</button></>}
             {canEdit && <button className="ml-2 text-[12px] text-muted-foreground hover:text-red-600" onClick={() => setConfirmClear(true)}><Trash2 className="inline h-3 w-3" /> Clear</button>}</p>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[640px] text-[13px]">
-              <thead className="border-y border-border text-left text-[11.5px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-2 font-medium">Entry point</th><th className="px-3 py-2 font-medium">Old app</th><th className="px-3 py-2 font-medium">New app</th><th className="px-3 py-2 font-medium">Last</th></tr></thead>
+              <thead className="border-y border-border text-left text-[11.5px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-2 font-medium">Entry point</th><th className="px-3 py-2 font-medium">Old app</th><th className="px-3 py-2 font-medium">New app</th><th className="px-3 py-2 font-medium">SQL</th><th className="px-3 py-2 font-medium">Last</th></tr></thead>
               <tbody>{s.entries.map((e) => (
                 <tr key={e.entry_id} onClick={() => (e.old || e.new) && setEntry({ id: e.entry_id, label: e.label })} className={`border-b border-border/60 last:border-0 ${e.old || e.new ? "cursor-pointer hover:bg-secondary/40" : "text-muted-foreground"}`}>
                   <td className="px-3 py-2">{e.label}<div className="font-mono text-[11.5px] text-muted-foreground">{e.route}</div></td>
                   <td className="px-3 py-2 text-[12.5px]">{e.old ? <>{e.old} · <Statuses s={e.statuses.old} /></> : <span className="text-muted-foreground">none</span>}</td>
                   <td className="px-3 py-2 text-[12.5px]">{e.new ? <>{e.new} · <Statuses s={e.statuses.new} /></> : <span className="text-muted-foreground">none</span>}</td>
+                  <td className="px-3 py-2 text-[12px]"><SqlCell s={e.sql} /></td>
                   <td className="px-3 py-2 text-[12.5px]">{e.last_at ? timeAgo(e.last_at) : "–"}</td>
                 </tr>))}</tbody>
             </table>

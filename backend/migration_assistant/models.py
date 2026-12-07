@@ -24,6 +24,7 @@ COLLECTIONS = {
     "migration_items": [[("plan_id", 1), ("wave", 1), ("status", 1)], [("plan_id", 1), ("entry_id", 1)]],
     "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
     "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)]],
+    "parity_sql": [[("plan_id", 1), ("recording_id", 1), ("t", 1)]],
     "parity_recordings": [[("plan_id", 1), ("entry_id", 1), ("side", 1)], [("plan_id", 1), ("rid", 1)], [("plan_id", 1), ("at", -1)]],
 }
 

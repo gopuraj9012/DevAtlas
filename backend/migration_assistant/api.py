@@ -189,6 +189,7 @@ def build_router(ctx: Context) -> APIRouter:
                    "runs": (await db.transformation_runs.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "recordings": (await db.parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count}
+        await db.parity_sql.delete_many({"plan_id": p["_id"]})
         await db.migration_plans.delete_one({"_id": p["_id"]})
         await ctx.audit(user, "migration.plan_delete", p["name"], {"codebase": p["codebase"], **removed})
         return {"deleted": True, **removed}
@@ -573,9 +574,33 @@ def build_router(ctx: Context) -> APIRouter:
 
     async def plan_entries(p: dict) -> list[dict]:
         return [{"entry_id": i["entry_id"], "label": i["title"].split(" (")[0], "route": (i.get("detail") or {}).get("route") or "",
-                 "verbs": (i.get("detail") or {}).get("verbs") or []}
+                 "verbs": (i.get("detail") or {}).get("verbs") or [], "expected": recorder.expected_objects((i.get("detail") or {}).get("touches")),
+                 "wave": i.get("wave"), "project": i.get("project")}
                 async for i in ctx.get_db().migration_items.find({"plan_id": p["_id"], "kind": "entry_point", "entry_id": {"$ne": None}},
-                                                                 {"entry_id": 1, "title": 1, "detail.route": 1, "detail.verbs": 1})]
+                                                                 {"entry_id": 1, "title": 1, "detail.route": 1, "detail.verbs": 1, "detail.touches": 1, "wave": 1, "project": 1})]
+
+    async def link_sql(p: dict) -> int:
+        """4.2: attach old-app SQL events (Extended Events export) to the old-app recordings that were running at the time."""
+        db = ctx.get_db()
+        events = await db.parity_sql.find({"plan_id": p["_id"], "recording_id": None}).sort("t", 1).to_list(20000)
+        if not events:
+            return 0
+        times = [e["t"] for e in events if e.get("t") is not None]
+        if not times:
+            return 0
+        recs = await db.parity_recordings.find({"plan_id": p["_id"], "side": "old"}, {"at": 1, "duration_ms": 1}).to_list(20000)
+        hits = recorder.assign_sql(recs, events)
+        by_rec: dict = {}
+        for j, i in hits.items():
+            by_rec.setdefault(i, []).append(events[j])
+        for i, evs in by_rec.items():
+            r = recs[i]
+            sql = [{"text": e["text"], "type": e["type"], "params": [], "ms": round(e["duration_us"] / 1000, 2) if e.get("duration_us") is not None else None,
+                    "objects": e["objects"]} for e in evs]
+            await db.parity_recordings.update_one({"_id": r["_id"]}, {"$push": {"sql": {"$each": sql}},
+                                                                       "$addToSet": {"sql_objects": {"$each": sorted({o for e in evs for o in e["objects"]})}}})
+            await db.parity_sql.update_many({"_id": {"$in": [e["_id"] for e in evs]}}, {"$set": {"recording_id": r["_id"]}})
+        return len(hits)
 
     async def learned_paths(p: dict) -> dict:
         """(method, path) -> entry id, from new-app recordings matched by their route values: lets old-app recordings of '/'
@@ -590,8 +615,9 @@ def build_router(ctx: Context) -> APIRouter:
         await enabled()
         p = await load_plan(plan_id)
         db = ctx.get_db()
-        recs, problems = recorder.parse_lines(body.content)
-        if not recs:
+        sql_lines: list = []
+        recs, problems = recorder.parse_lines(body.content, sql_lines)
+        if not recs and not sql_lines:
             raise HTTPException(400, "No DevAtlas recordings in that file. " + "; ".join(problems[:3]))
         masker = recorder.Masker(p.get("recorder"))
         entries = await plan_entries(p)
@@ -621,10 +647,20 @@ def build_router(ctx: Context) -> APIRouter:
             if entry_id:
                 await db.parity_recordings.update_one({"_id": r["_id"]}, {"$set": {"entry_id": entry_id, "entry_label": labels.get(entry_id), "matched_by": how}})
                 rematched += 1
+        sql_new = 0
+        for s in sql_lines:
+            e = recorder.clean_sql_event(s, masker)
+            key = {"plan_id": p["_id"], "at": e["at"], "text": e["text"], "duration_us": e["duration_us"]}
+            if await db.parity_sql.find_one(key, {"_id": 1}):
+                duplicates += 1
+                continue
+            await db.parity_sql.insert_one({**e, "plan_id": p["_id"], "side": s["side"], "recording_id": None, "batch": batch, "imported_at": stamp})
+            sql_new += 1
+        linked = await link_sql(p)
         sides = {s: sum(1 for r in cleaned if r["side"] == s) for s in recorder.SIDES}
-        await ctx.audit(user, "migration.recordings_import", p["name"], {"imported": imported, "duplicates": duplicates, "file": body.file_name, **sides})
+        await ctx.audit(user, "migration.recordings_import", p["name"], {"imported": imported, "duplicates": duplicates, "file": body.file_name, "sql": sql_new, **sides})
         return {"imported": imported, "duplicates": duplicates, "skipped": len(problems), "problems": problems[:20], "rematched": rematched,
-                "sides": sides, "summary": await recording_summary(p)}
+                "sides": sides, "sql_events": sql_new, "sql_linked": linked, "summary": await recording_summary(p)}
 
     async def recording_summary(p: dict) -> dict:
         db = ctx.get_db()
@@ -645,9 +681,21 @@ def build_router(ctx: Context) -> APIRouter:
             row[s] += n
             row["statuses"][s][str(st)] = row["statuses"][s].get(str(st), 0) + n
             row["last_at"] = max(filter(None, [row["last_at"], g.get("last")]), default=None)
+        seen: dict = {}
+        async for g in db.parity_recordings.aggregate([{"$match": {"plan_id": p["_id"], "entry_id": {"$ne": None}}}, {"$unwind": "$sql_objects"},
+                                                       {"$group": {"_id": {"e": "$entry_id", "s": "$side"}, "objects": {"$addToSet": "$sql_objects"}}}]):
+            seen[(g["_id"]["e"], g["_id"]["s"])] = set(g["objects"])
+        expected = {e["entry_id"]: set(e["expected"]) for e in entries}
+        for e, row in rows.items():
+            old, new, exp = seen.get((e, "old"), set()), seen.get((e, "new"), set()), expected.get(e, set())
+            row["sql"] = {"expected": sorted(exp), "old": sorted(old), "new": sorted(new), "only_old": sorted(old - new) if row["new"] else [],
+                          "only_new": sorted(new - old) if row["old"] else [], "unexpected": sorted((old | new) - exp) if exp else [],
+                          "not_seen": sorted(exp - (old | new)) if (old or new) else []}
+        unlinked = await db.parity_sql.count_documents({"plan_id": p["_id"], "recording_id": None})
         out = sorted(rows.values(), key=lambda r: (-(r["old"] + r["new"]), r["label"]))
         covered = sum(1 for r in out if r["old"] and r["new"])
-        return {"total": total, "entries": out, "unmatched": unmatched, "entry_points": len(out), "covered_both": covered,
+        return {"total": total, "entries": out, "unmatched": unmatched, "entry_points": len(out), "covered_both": covered, "sql_unlinked": unlinked,
+                "sql_events": await db.parity_sql.count_documents({"plan_id": p["_id"]}),
                 "recorded_any": sum(1 for r in out if r["old"] or r["new"])}
 
     @router.get("/plans/{plan_id}/recordings/summary")
@@ -692,6 +740,7 @@ def build_router(ctx: Context) -> APIRouter:
         await enabled()
         p = await load_plan(plan_id)
         n = (await ctx.get_db().parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count
+        await ctx.get_db().parity_sql.delete_many({"plan_id": p["_id"]})
         await ctx.audit(user, "migration.recordings_clear", p["name"], {"removed": n})
         return {"removed": n}
 
