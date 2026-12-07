@@ -158,3 +158,6 @@ Imports build a deep code map with a tree-sitter C# parser (`backend/code_index.
 
 ## Migration assistant, phase 5.1: Web Forms markup model (2026-12-07)
 `migration_assistant/webforms.py` (parser, `CONTROL_MAP`, `page_model`, `summary`, `read_site`), used lazily by `code_index.parse_view` and `migration._unmapped_controls`. Test app `backend/tests/fixtures/webforms_shop` (master, three pages, a user control, GridView/Repeater/SqlDataSource, validators, ViewState/Session/Application, a Telerik control). No Web Forms app on this machine yet for a pilot; Raj was asked for one (or a public sample). Tests: `test_migration_webforms.py`.
+
+## Migration assistant, phase 5.2: Razor Pages skeletons (2026-12-07)
+`migration_assistant/razor.py` (`PageGen` renders the 5.1 tree per control type, collects properties and handlers; `_page_model_cs` writes the page model with the old Page_Load/handler/helper bodies as comments). The test Web Forms app (`tests/fixtures/webforms_shop`) scaffolds, generates, builds with no warnings and serves /, /Contact.aspx and /Products.aspx on .NET 10 (`test_razor_pages_build_and_run`). Pages keep their .aspx URLs on purpose, for the gateway and for parity. `test_unsupported_kinds_are_skipped` now uses WCF.

@@ -65,7 +65,7 @@ class GithubExportIn(BaseModel):
 class RunIn(BaseModel):
     source_path: str = Field(min_length=2, max_length=500)
     item_ids: list[str] = Field(default_factory=list, max_length=500)
-    steps: list[Literal["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]] = Field(default_factory=lambda: ["sdk_style", "retarget"], min_length=1)
+    steps: list[Literal["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]] = Field(default_factory=lambda: ["sdk_style", "retarget"], min_length=1)
     base_run_id: str | None = None   # start from that run's branch (for example convert on top of the preparation run)
     rules: list[Literal["httpcontext", "appsettings", "binaryformatter"]] = Field(default_factory=lambda: ["httpcontext", "appsettings", "binaryformatter"])
     build: bool = True

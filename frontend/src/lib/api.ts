@@ -468,7 +468,7 @@ export interface RecordingSummary {
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -490,7 +490,11 @@ export interface MigrationRun {
     characterization?: { projects: string[]; cases: number | null; notes: string[] } | null;
     gateway?: { project: string; notes: string[] } | null;
     adapters?: { changed: string[]; notes: string[] } | null;
+    razor_pages?: { pages: RazorPageResult[]; notes: string[] } | null;
   } | null;
+}
+export interface RazorPageResult {
+  project: string; page: string; razor: string; route: string; handlers: string[]; properties: number; todos: number;
 }
 export interface MigrationStrategy {
   project: string; path: string; kind: string; framework: string; score: number | null; effort_days: number; strategy: "in_place" | "strangler" | "rebuild" | "done";

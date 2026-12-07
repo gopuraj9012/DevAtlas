@@ -127,8 +127,8 @@ def test_scaffold_shop_solution(tmp_path):
 def test_unsupported_kinds_are_skipped(tmp_path):
     (tmp_path / "Forms").mkdir()
     (tmp_path / "Forms/Forms.csproj").write_text("<Project />", encoding="utf-8")
-    r = net10.scaffold(tmp_path, [{"path": "Forms/Forms.csproj", "kind": "Web Forms app"}])[0]
-    assert r["skipped"] and "phase 5" in r["notes"][0]
+    r = net10.scaffold(tmp_path, [{"path": "Forms/Forms.csproj", "kind": "WCF service"}])[0]
+    assert r["skipped"] and "phase 6" in r["notes"][0]                                   # Web Forms apps are converted since 5.2
 
 
 # ------------------------------------------------------------------ 3.9 build-fix helpers

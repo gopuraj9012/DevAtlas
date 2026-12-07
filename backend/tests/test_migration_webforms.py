@@ -1,5 +1,10 @@
 """Migration assistant phase 5: Web Forms markup model (5.1)."""
+import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from code_index import build_code_index, parse_view
 from migration_assistant import webforms
@@ -82,3 +87,89 @@ def test_view_parser_and_readiness():
     ids = {f["id"]: f for f in proj["findings"]}
     assert ids["webforms-unmapped"]["evidence"][0]["file"] == "Shop.WebForms/Products.aspx"
     assert "telerik:RadGrid" in ids["webforms-unmapped"]["evidence"][0]["text"]
+
+
+# ------------------------------------------------------------------ 5.2 Razor Pages skeletons
+
+PROJECTS = [{"path": "Shop.WebForms/Shop.WebForms.csproj", "kind": "Web Forms app"}]
+
+
+def _generate(tmp_path):
+    from migration_assistant import runner
+    base = tmp_path / "wt"
+    shutil.copytree(FIXTURE, base)
+    state: dict = {}
+    res = runner.apply_steps("t-rp", base, "", PROJECTS, ["scaffold", "razor_pages"], [], None, state)
+    return base, base / "src.net10" / "Shop.WebForms", res, state
+
+
+def test_razor_pages_generated(tmp_path):
+    base, new, res, state = _generate(tmp_path)
+    assert not res[0]["notes"][0].startswith("0 ")
+    assert not (new / "Contact.aspx.cs").exists() and (new / "Services/ProductService.cs").is_file()
+    contact = (new / "Pages/Contact.cshtml").read_text(encoding="utf-8")
+    assert contact.startswith('@page "/Contact.aspx"\n@model Shop.WebForms.Pages.ContactModel')
+    assert '@section HeadContent' in contact and '<form method="post">' in contact
+    assert 'asp-for="TxtName"' in contact and '<textarea id="txtMessage" asp-for="TxtMessage" rows="5"></textarea>' in contact
+    assert 'asp-page-handler="Send"' in contact and 'asp-page-handler="Clear" formnovalidate' in contact
+    assert '@if (Model.PhThanksVisible)' in contact and '@Model.LitName' in contact and 'Configuration["AppSettings:Phone"]' in contact
+    model = (new / "Pages/Contact.cshtml.cs").read_text(encoding="utf-8")
+    assert '[BindProperty, Required(ErrorMessage = "Name is required."), StringLength(80)] public string? TxtName' in model
+    assert '[BindProperty, Range(18, 120, ErrorMessage = "Age must be 18 to 120.")] public int? TxtAge' in model
+    assert 'RegularExpression(@"^[^@\s]+@[^@\s]+$"' in model and 'new SelectListItem("An order", "order")' in model
+    assert "public IActionResult OnPostSend()" in model and "// new ContactService().Send(txtName.Text" in model
+    assert "public IActionResult OnPostClear()" in model and "if (!ModelState.IsValid)" not in model.split("OnPostClear")[1]
+    products = (new / "Pages/Products.cshtml").read_text(encoding="utf-8")
+    assert '@foreach (var item in Model.GvProducts)' in products and '@(string.Format("{0:C}", item.Price))' in products
+    assert "<span class='@((int)item.Stock > 0 ? \"in\" : \"out\")'>@(item.Stock)</span>" in products
+    assert 'asp-page-handler="AddToCart" asp-route-id="@item.Id"' in products and "?handler=CategorySelectedIndexChanged" in products
+    assert '<ul class="offers">@foreach (var item in Model.RptOffers)' in products and "TODO(DevAtlas): telerik:RadGrid (rgLegacy)" in products
+    pm = (new / "Pages/Products.cshtml.cs").read_text(encoding="utf-8")
+    assert "public IActionResult OnPostAddToCart(string? id)" in pm and "private IEnumerable<dynamic> SdsCategoriesSelect()" in pm
+    assert '_configuration.GetConnectionString("Shop")' in pm and "new { active = true }" in pm and "// BindGrid() (line" in pm
+    layout = (new / "Pages/Shared/_Site.cshtml").read_text(encoding="utf-8")
+    assert "@RenderBody()" in layout and '@await RenderSectionAsync("HeadContent", required: false)' in layout
+    assert "<vc:cart></vc:cart>" in layout and "runat" not in layout and "<form" not in layout
+    assert (new / "ViewComponents/CartViewComponent.cs").is_file() and "@Model.LitCount" in (new / "Pages/Shared/Components/Cart/Default.cshtml").read_text(encoding="utf-8")
+    assert (new / "Pages/_ViewStart.cshtml").read_text(encoding="utf-8").count('"_Site"') == 1
+    prog = (new / "Program.cs").read_text(encoding="utf-8")
+    assert 'o.Conventions.AddPageRoute("/Default", "");' in prog and "app.MapRazorPages();" in prog and "AddControllers" not in prog
+    proj = (new / "Shop.WebForms.csproj").read_text(encoding="utf-8")
+    assert 'Include="Dapper"' in proj and 'Include="Microsoft.Data.SqlClient"' in proj
+    pages = {p["page"]: p for p in state["razor_pages"]["pages"]}
+    assert pages["Contact.aspx"]["handlers"] == ["Clear", "Send"] and pages["Products.aspx"]["todos"] == 1
+    from migration_assistant import runner
+    again = runner.apply_steps("t-rp2", base, "", PROJECTS, ["razor_pages"], [], None, {})
+    assert again[0]["changed"] == []                                                     # running it twice changes nothing
+
+
+def test_expression_translation():
+    from migration_assistant.razor import handler_name, translate_expr
+    assert translate_expr('Eval("Price", "{0:C}")', True, set())[0] == 'string.Format("{0:C}", item.Price)'
+    assert translate_expr("Item.Name", True, set())[0] == "item.Name"
+    assert translate_expr("Page.Title", False, set())[0] == 'ViewData["Title"]'
+    assert translate_expr("GetDiscount(Eval(\"Id\"))", True, set())[0] is None              # unknown method: a TODO, not broken code
+    assert translate_expr("CustomerName", False, {"CustomerName"}) == ("Model.CustomerName", {"CustomerName"})
+    assert translate_expr('Request.QueryString["q"]', False, set())[0] == 'Request.Query["q"]'
+    assert handler_name("btnSave", "Click") == "Save" and handler_name("ddlCategory", "SelectedIndexChanged") == "CategorySelectedIndexChanged"
+
+
+def test_razor_pages_build_and_run(tmp_path):
+    dotnet = shutil.which("dotnet")
+    if not dotnet:
+        pytest.skip("dotnet SDK not installed")
+    if not re.search(r"^10\.", subprocess.run([dotnet, "--list-sdks"], capture_output=True, text=True).stdout, re.M):
+        pytest.skip(".NET 10 SDK not installed")
+    from migration_assistant import runner
+    _, new, _, _ = _generate(tmp_path)
+    try:
+        out = subprocess.run([dotnet, "build", str(new / "Shop.WebForms.csproj"), "-nologo"], capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        pytest.skip("dotnet build timed out (package restore?)")
+    text = out.stdout + out.stderr
+    if "error NU1" in text:
+        pytest.skip("NuGet restore failed (offline?)")
+    assert out.returncode == 0, text[-4000:]
+    assert " warning " not in text.replace("0 Warning(s)", ""), text[-3000:]
+    smoke = runner.smoke_test("t-rp3", tmp_path, new / "Shop.WebForms.csproj")
+    assert smoke["ok"] and smoke["title"] == "Home - Shop", smoke
