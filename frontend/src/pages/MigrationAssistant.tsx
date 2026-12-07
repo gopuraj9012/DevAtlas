@@ -8,6 +8,7 @@ import { DependencyGraph } from "@/components/kb/DependencyGraph";
 import { MigrationRuns } from "@/components/kb/MigrationRuns";
 import { ParityRecordings } from "@/components/kb/ParityRecordings";
 import { ParityReplays } from "@/components/kb/ParityReplays";
+import { ParityGateway } from "@/components/kb/ParityGateway";
 import { useAuth } from "@/lib/auth";
 import { cn, timeAgo } from "@/lib/utils";
 import { AppShell } from "@/components/shell/AppShell";
@@ -320,6 +321,7 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
           <MigrationRuns key={p.id} plan={p} canEdit={canEdit} />
           <ParityRecordings key={`rec-${p.id}`} plan={p} canEdit={canEdit} />
           <ParityReplays key={`par-${p.id}`} plan={p} canEdit={canEdit} />
+          <ParityGateway key={`gw-${p.id}`} plan={p} canEdit={canEdit} />
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">Wave board</h2>

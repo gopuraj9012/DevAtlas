@@ -448,12 +448,20 @@ export interface ParityResult {
   request: { method: string; path: string; query: string | null }; old: ParitySide; new: ParitySide; equal: boolean;
   checks: Record<string, boolean | null>; diffs: { check: string; detail: string; diff?: string }[];
 }
+export interface GatewayRouteRow {
+  entry_id: string; label: string; route: string; wave: number | null; project: string | null; paths: string[]; target: "old" | "new";
+  switched_at: string | null; switched_by: string | null; parity: { score: number; green: boolean; total: number } | null;
+}
+export interface GatewayView {
+  version: number; force_old: boolean; key_hint: string | null; key_created_at: string | null; last_poll: string | null; config_path: string; key_header: string;
+  replay: { id: string; at: string | null; score: number | null; threshold: number } | null; on_new: number; routes: GatewayRouteRow[];
+}
 export interface RecordingSummary {
   total: number; entry_points: number; covered_both: number; recorded_any: number; unmatched: { old: number; new: number }; sql_events?: number; sql_unlinked?: number;
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "characterize" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "rewrite" | "recorder" | "characterize" | "gateway" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -473,6 +481,7 @@ export interface MigrationRun {
     rewrite_stats?: { files: number; files_changed: number; lines: number; rewrites: number; todos: number } | null;
     recorder?: { proxy: string; old_url: string | null; web_projects: string[] } | null;
     characterization?: { projects: string[]; cases: number | null; notes: string[] } | null;
+    gateway?: { project: string; notes: string[] } | null;
   } | null;
 }
 export interface MigrationStrategy {

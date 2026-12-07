@@ -21,6 +21,7 @@ const CONVERT_STEPS: { id: RunStep; label: string; text: string }[] = [
   { id: "rewrite", label: "Rewrite MVC and Web API code", text: "Roslyn rewrites in src.net10/: namespaces, action results, Request APIs, attributes, ApiController to ControllerBase with routes and verbs, ConfigurationManager and HttpContext.Current. TODO comments where a safe rewrite isn't possible." },
   { id: "recorder", label: "Add the request recorder", text: "Recorder middleware in each .NET 10 web app (off until DevAtlas:Recorder:Enabled is true) and a YARP proxy in src.net10/DevAtlas.Recorder that records traffic to the old app. Both mask personal data with the plan's rules and write parity-recordings/*.jsonl to import below." },
   { id: "characterize", label: "Generate characterization tests", text: "An xUnit project next to each .NET 10 web app that starts it in memory and sends it the GET requests recorded from the old app; the old app's masked answers are the expected results (Snapshots/*.json), compared like Replay and compare. Import old-app recordings first." },
+  { id: "gateway", label: "Create the strangler gateway", text: "A YARP gateway in src.net10/DevAtlas.Gateway with one route per entry point, all on the old app. It reads its route table from DevAtlas with a gateway key (Gateway card below) and keeps the last one in gateway-routes.json." },
   { id: "build_fix", label: "Build, fix and try it", text: "Builds the .NET 10 projects, applies rule fixes and builds again. Errors left over become work items. If it builds, DevAtlas starts the web app and requests the home page." },
 ];
 const ALL_STEPS = [...STEPS, ...CONVERT_STEPS];
@@ -76,6 +77,7 @@ function Net10Summary({ r }: { r: MigrationRun }) {
           GET / answered {n.smoke.status ?? "nothing"}{n.smoke.title ? ` ("${n.smoke.title}")` : ""}{n.smoke.error ? `: ${n.smoke.error}` : ""}. This shows it starts, not that it behaves the same: the parity checks in phase 4 do that.</p>
       )}
       {n.recorder && <p className="text-[12.5px] text-muted-foreground">Request recorder: <span className="font-mono">{n.recorder.proxy}</span> in front of {n.recorder.old_url ?? "the old app (set its address in appsettings.json)"}; middleware in {n.recorder.web_projects.length} .NET 10 web project(s).</p>}
+      {n.gateway && <p className="text-[12.5px] text-muted-foreground">Gateway: <span className="font-mono">{n.gateway.project}</span>. {n.gateway.notes.slice(1).join(" ")}</p>}
       {n.characterization && <p className="text-[12.5px] text-muted-foreground">Characterization tests: {n.characterization.cases ?? 0} case(s) in <span className="font-mono">{n.characterization.projects.join(", ")}</span>. Run <span className="font-mono">dotnet test</span> there with the new app's test configuration.</p>}
       {(n.leftovers ?? []).length > 0 && (
         <details><summary className="cursor-pointer text-[12.5px]">{n.leftovers!.reduce((k, g) => k + g.count, 0)} build errors left, in {n.leftovers!.length} files (now work items on the wave board)</summary>

@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import characterize, convert, net10, recorder, workspace
+from . import characterize, convert, gateway, net10, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "characterize", "build_fix"]
-NET10_STEPS = {"scaffold", "rewrite", "recorder", "characterize", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "characterize", "gateway", "build_fix"]
+NET10_STEPS = {"scaffold", "rewrite", "recorder", "characterize", "gateway", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -260,6 +260,17 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                                                         if not p.parent.name.endswith(characterize.SUFFIX) and "/bin/" not in p.as_posix() and "/obj/" not in p.as_posix()])
                 state["net10_targets"] = list(dict.fromkeys(known + targets))
                 state["characterization"] = {"projects": targets, "cases": c.get("count"), "notes": nt}
+        elif step == "gateway":
+            g = state.get("gateway") or {}
+            ch, nt, targets = gateway.add_gateway(base, projects, g.get("entries") or [], g.get("learned"), g.get("plan_id"), g.get("devatlas_url"))
+            changed += ch
+            notes += nt
+            if targets:
+                known = state.get("net10_targets") or ([str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))
+                                                        if p.parent.name != gateway.GATEWAY_DIR and "/bin/" not in p.as_posix() and "/obj/" not in p.as_posix()])
+                state["net10_targets"] = list(dict.fromkeys(known + targets))
+                state["gateway"] = {**g, "project": f"{net10.OUT_DIR}/{gateway.GATEWAY_DIR}"}
+                state["gateway_out"] = {"project": f"{net10.OUT_DIR}/{gateway.GATEWAY_DIR}", "notes": nt}
         elif step == "build_fix":
             targets = state.get("net10_targets") or [str(p.relative_to(base)).replace("\\", "/") for p in sorted((base / net10.OUT_DIR).rglob("*.csproj"))] if (base / net10.OUT_DIR).is_dir() else []
             if not targets:

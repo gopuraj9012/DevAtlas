@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 import asyncio
@@ -22,9 +22,9 @@ from pathlib import Path
 
 import httpx
 
-from . import characterize, parity, planner, recorder, runner, workspace
+from . import characterize, gateway, parity, planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -402,6 +402,10 @@ def build_router(ctx: Context) -> APIRouter:
             entries = await plan_entries(p)
             char_input = {"recordings": recs, "entries": entries, "parity_rules": (p.get("parity") or {}).get("rules"),
                           "count": sum(len(v) for v in characterize.cases(recs, {e["entry_id"]: e["label"] for e in entries}).values())}
+        gw_input = None
+        if "gateway" in body.steps:   # 4.5: one route per entry point, all on the old app to start with
+            gw_input = {"entries": await plan_entries(p), "learned": await learned_paths(p), "plan_id": str(p["_id"]),
+                        "devatlas_url": os.environ.get("DEVATLAS_PUBLIC_URL")}
         wave_of = {s["path"]: s.get("wave") for s in strategies}
         run_key = secrets.token_hex(4)
         plan_key = re.sub(r"[^a-z0-9-]+", "-", p["codebase"].lower()).strip("-") or "plan"
@@ -423,7 +427,7 @@ def build_router(ctx: Context) -> APIRouter:
 
         def job() -> dict:
             out: dict = {"status": "running"}
-            state: dict = {"recorder_rules": p.get("recorder"), "characterize": char_input}
+            state: dict = {"recorder_rules": p.get("recorder"), "characterize": char_input, "gateway": gw_input}
             try:
                 info = runner.prepare(rid, plan_key, src, branch, start)
                 out["workspace"] = info
@@ -433,7 +437,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization")} | {"gateway": state.get("gateway_out")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):
@@ -940,4 +944,119 @@ def build_router(ctx: Context) -> APIRouter:
             raise HTTPException(404, "That result does not exist.")
         return result_out(r, True)
 
-    return router
+    # ------------------------------------------------------------------ 4.5 the strangler-fig gateway
+
+    async def latest_parity(p: dict) -> dict:
+        r = await ctx.get_db().parity_replays.find_one({"plan_id": p["_id"], "status": "succeeded"}, sort=[("started_at", -1)])
+        return {"replay": r, "routes": {g["entry_id"]: g for g in (r or {}).get("routes") or []}}
+
+    def gw_targets(g: dict) -> dict:
+        """Route states are stored under a hash of the entry id (entry ids contain dots, which MongoDB reads as nesting)."""
+        return {v["entry_id"]: v for v in (g.get("routes") or {}).values() if isinstance(v, dict) and v.get("entry_id")}
+
+    async def gateway_view(p: dict) -> dict:
+        g = p.get("gateway") or {}
+        entries = await plan_entries(p)
+        targets = gw_targets(g)
+        table = gateway.route_table(entries, targets, await learned_paths(p), g.get("version", 0), g.get("force_old", False))
+        routable = {r["id"]: r for r in table["routes"]}
+        par = await latest_parity(p)
+        rows = []
+        for e in sorted(entries, key=lambda x: (x.get("wave") or 0, x["label"])):
+            st = targets.get(e["entry_id"]) or {}
+            pr = par["routes"].get(e["entry_id"])
+            rows.append({"entry_id": e["entry_id"], "label": e["label"], "route": e["route"], "wave": e["wave"], "project": e["project"],
+                         "paths": (routable.get(e["entry_id"]) or {}).get("paths") or [], "target": st.get("target", "old"),
+                         "switched_at": ctx.iso(st.get("at")), "switched_by": st.get("by"),
+                         "parity": {"score": pr["score"], "green": pr["green"], "total": pr["total"]} if pr else None})
+        rep = par["replay"]
+        return {"version": g.get("version", 0), "force_old": g.get("force_old", False), "key_hint": g.get("key_hint"), "key_created_at": ctx.iso(g.get("key_at")),
+                "last_poll": ctx.iso(g.get("last_poll")), "config_path": f"/api/migration/gateway-config/{p['_id']}", "key_header": gateway.KEY_HEADER,
+                "replay": {"id": str(rep["_id"]), "at": ctx.iso(rep.get("started_at")), "score": rep.get("score"), "threshold": rep["rules"]["threshold"]} if rep else None,
+                "on_new": sum(1 for r in rows if r["target"] == "new"), "routes": rows}
+
+    async def bump_gateway(p: dict, sets: dict) -> None:
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {**sets, "updated_at": ctx.now()}, "$inc": {"gateway.version": 1}})
+
+    @router.get("/plans/{plan_id}/gateway")
+    async def get_gateway(plan_id: str):
+        await enabled()
+        return await gateway_view(await load_plan(plan_id))
+
+    @router.post("/plans/{plan_id}/gateway/key")
+    async def gateway_key(plan_id: str, user: dict = Depends(ctx.require_maintainer)):
+        """A new key for the gateway to read its route table. Shown once; the old key stops working."""
+        await enabled()
+        p = await load_plan(plan_id)
+        key, hashed = gateway.new_key()
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {"gateway.key_hash": hashed, "gateway.key_hint": key[-4:], "gateway.key_at": ctx.now()}})
+        await ctx.audit(user, "migration.gateway_key", p["name"], {"hint": key[-4:]})
+        return {"key": key, "header": gateway.KEY_HEADER, "config_path": f"/api/migration/gateway-config/{p['_id']}"}
+
+    @router.post("/plans/{plan_id}/gateway/switch")
+    async def gateway_switch(plan_id: str, body: GatewaySwitchIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        view = await gateway_view(p)
+        entry_id = body.entry_id
+        row = next((r for r in view["routes"] if r["entry_id"] == entry_id), None)
+        if not row:
+            raise HTTPException(404, "That entry point is not in this plan.")
+        if body.target == row["target"]:
+            return view
+        if body.target == "new":
+            if view["force_old"]:
+                raise HTTPException(409, "Everything is rolled back to the old app. Resume the gateway before switching routes.")
+            if not row["paths"]:
+                raise HTTPException(400, "The gateway has no path to match for this entry point yet. Record it on the new app so DevAtlas learns its path.")
+            if not (row["parity"] or {}).get("green"):
+                raise HTTPException(400, "Only green routes can move to the new app. Replay and compare until this route reaches the threshold.")
+        await bump_gateway(p, {f"gateway.routes.{gateway.route_key(entry_id)}": {"entry_id": entry_id, "target": body.target, "at": ctx.now(), "by": user["name"], "note": body.note}})
+        await ctx.audit(user, "migration.gateway_switch", p["name"], {"entry": row["label"], "to": body.target,
+                                                                      "parity": (row["parity"] or {}).get("score"), "note": body.note})
+        return await gateway_view(await load_plan(plan_id))
+
+    @router.post("/plans/{plan_id}/gateway/rollback")
+    async def gateway_rollback(plan_id: str, user: dict = Depends(ctx.require_maintainer)):
+        """One click: every route back to the old app (the gateway picks it up at its next poll)."""
+        await enabled()
+        p = await load_plan(plan_id)
+        on_new = [k for k, v in gw_targets(p.get("gateway") or {}).items() if v.get("target") == "new"]
+        stamp = ctx.now()
+        await bump_gateway(p, {"gateway.force_old": True, **{f"gateway.routes.{gateway.route_key(k)}": {"entry_id": k, "target": "old", "at": stamp, "by": user["name"], "note": "rollback"}
+                                                              for k in on_new}})
+        await ctx.audit(user, "migration.gateway_rollback", p["name"], {"routes": len(on_new)})
+        return await gateway_view(await load_plan(plan_id))
+
+    @router.post("/plans/{plan_id}/gateway/resume")
+    async def gateway_resume(plan_id: str, user: dict = Depends(ctx.require_maintainer)):
+        """Lift a rollback: routes can be switched to the new app again (all of them start on the old app)."""
+        await enabled()
+        p = await load_plan(plan_id)
+        await bump_gateway(p, {"gateway.force_old": False})
+        await ctx.audit(user, "migration.gateway_resume", p["name"], {})
+        return await gateway_view(await load_plan(plan_id))
+
+    outer = APIRouter()
+    outer.include_router(router)
+    public = APIRouter(prefix="/api/migration")
+
+    @public.get("/gateway-config/{plan_id}")
+    async def gateway_config(plan_id: str, request: Request):
+        """Read by the generated gateway with the plan's gateway key (no user session). Returns its route table."""
+        try:
+            pid = ObjectId(plan_id)
+        except (InvalidId, TypeError):
+            raise HTTPException(401, "Unknown plan or key.")
+        p = await ctx.get_db().migration_plans.find_one({"_id": pid})
+        g = (p or {}).get("gateway") or {}
+        if not p or not gateway.key_ok(request.headers.get(gateway.KEY_HEADER), g.get("key_hash")):
+            raise HTTPException(401, "Unknown plan or key.")
+        if not (await ctx.get_settings()).get("migration_assistant", True):
+            raise HTTPException(403, "The Migration Assistant is turned off; the gateway keeps its last routes.")
+        stamp = ctx.now()
+        await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {"gateway.last_poll": stamp}})
+        return gateway.route_table(await plan_entries(p), gw_targets(g), await learned_paths(p), g.get("version", 0), g.get("force_old", False))
+
+    outer.include_router(public)
+    return outer
