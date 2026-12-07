@@ -25,6 +25,8 @@ IMPLICIT_REFS = {"system", "system.core", "system.data", "system.drawing", "syst
                  "system.runtime.serialization", "system.xml", "system.xml.linq", "mscorlib"}   # what SDK-style net4x adds itself
 KEEP_PROPS = ["RootNamespace", "AssemblyName", "OutputType", "LangVersion", "Nullable", "SignAssembly", "AssemblyOriginatorKeyFile", "ApplicationIcon",
               "StartupObject", "AutoGenerateBindingRedirects", "Prefer32Bit", "AllowUnsafeBlocks", "TreatWarningsAsErrors", "NoWarn"]
+SDK_COMPILERS = ("Microsoft.CodeDom.Providers.DotNetCompilerPlatform", "Microsoft.Net.Compilers")   # MSBuild.SDK.SystemWeb brings its own
+CODEDOM_VERSION = "3.6.0.0"   # assembly version of the DotNetCompilerPlatform package MSBuild.SDK.SystemWeb 4.0.107 uses
 DROP_TARGETS = {"EnsureNuGetPackageBuildImports", "MvcBuildViews"}   # MvcBuildViews needs the old web targets; off by default anyway
 
 
@@ -116,6 +118,11 @@ def to_sdk_style(text: str, project_path: str, files_on_disk: list[str], package
             if a.get("id"):
                 packages.append((a["id"], a.get("version", ""), a.get("developmentDependency") == "true"))
 
+    if web:   # the SDK adds the Roslyn CodeDom provider itself; two versions break the build or the site at run time
+        dropped = [i for i, _, _ in packages if i in SDK_COMPILERS]
+        packages = [x for x in packages if x[0] not in SDK_COMPILERS]
+        if dropped:
+            notes.append(f"{', '.join(dropped)} left to {SYSTEMWEB_SDK}, which brings its own; Web.config <system.codedom> moved to version {CODEDOM_VERSION}.")
     sdk = SYSTEMWEB_SDK if web else ("Microsoft.NET.Sdk.WindowsDesktop" if (wpf or winforms) and tfm.startswith("net4") else "Microsoft.NET.Sdk")
     out = [f'<Project Sdk="{sdk}">', "", "  <PropertyGroup>", f"    <TargetFramework>{tfm}</TargetFramework>"]
     for k in KEEP_PROPS:
@@ -124,6 +131,7 @@ def to_sdk_style(text: str, project_path: str, files_on_disk: list[str], package
     if any(f.lower() == "properties/assemblyinfo.cs" for f in files_on_disk):
         out.append("    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>")
     if web:
+        out.append("    <GeneratedBindingRedirectsAction>Overwrite</GeneratedBindingRedirectsAction>")   # keep Web.config binding redirects in step with the packages
         out.append("    <WebApplicationsTargetPath Condition=\"'$(MSBuildRuntimeType)' == 'Core'\">"
                    "$(PkgMSBuild_Microsoft_VisualStudio_Web_targets)\\tools\\VSToolsPath\\WebApplications\\Microsoft.WebApplication.targets</WebApplicationsTargetPath>")
     if wpf:
@@ -158,6 +166,12 @@ def to_sdk_style(text: str, project_path: str, files_on_disk: list[str], package
     if packages:
         notes.append(f"{len(packages)} packages moved from packages.config to PackageReference (packages.config removed).")
     return "\n".join(out) + "\n", notes
+
+
+def codedom_config(text: str) -> tuple[str, bool]:
+    """Web.config: point <system.codedom> at the CodeDom provider version MSBuild.SDK.SystemWeb ships."""
+    new = re.sub(r"(Microsoft\.CodeDom\.Providers\.DotNetCompilerPlatform,\s*Version=)[\d.]+", rf"\g<1>{CODEDOM_VERSION}", text)
+    return new, new != text
 
 
 def retarget(text: str, target: str = "net48") -> tuple[str, bool]:

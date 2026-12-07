@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import characterize, convert, gateway, net10, recorder, workspace
+from . import adapters, characterize, convert, gateway, net10, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "characterize", "gateway", "build_fix"]
-NET10_STEPS = {"scaffold", "rewrite", "recorder", "characterize", "gateway", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
+NET10_STEPS = {"scaffold", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -160,6 +160,13 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                     _write(csproj, new, fmt)
                     if pc.is_file():
                         pc.unlink()
+                    wc = next((csproj.parent / n for n in ("Web.config", "web.config") if (csproj.parent / n).is_file()), None)
+                    if wc and convert.SYSTEMWEB_SDK in new:
+                        t, wfmt = _read(wc)
+                        nt, d = convert.codedom_config(t)
+                        if d:
+                            _write(wc, nt, wfmt)
+                            changed.append(f"{os.path.dirname(p['path'])}/{wc.name}".lstrip("/"))
                     notes += [f"{p['path']}: {x}" for x in n]
                     changed.append(p["path"])
                 elif step == "retarget":
@@ -250,6 +257,11 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
                 state["net10_targets"] = list(dict.fromkeys(known + [t for t in targets if t.endswith(recorder.RECORDER_DIR + ".csproj")]))
                 state["recorder"] = {"proxy": f"{net10.OUT_DIR}/{recorder.RECORDER_DIR}", "old_url": recorder.old_app_url(base, projects),
                                      "web_projects": [t for t in targets if not t.endswith(recorder.RECORDER_DIR + ".csproj")]}
+        elif step == "adapters":
+            ch, nt = adapters.add_adapters(base, projects)
+            changed += ch
+            notes += nt
+            state["adapters"] = {"changed": ch, "notes": nt}
         elif step == "characterize":
             c = state.get("characterize") or {}
             ch, nt, targets = characterize.add_characterization(base, c.get("recordings") or [], c.get("entries") or [], c.get("parity_rules"), state.get("recorder_rules"))
