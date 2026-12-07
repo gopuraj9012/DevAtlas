@@ -385,7 +385,7 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 
 - Run step `gateway` (after `characterize`): writes `src.net10/DevAtlas.Gateway/{DevAtlas.Gateway.csproj, Program.cs, appsettings.json (kept once edited), gateway-routes.json (the gateway's cache, kept)}`; run results add `net10.gateway {project, notes}`.
 - `GET /api/migration/plans/{id}/gateway` → `{version, force_old, key_hint, key_created_at, last_poll, config_path, key_header, replay{id, at, score, threshold}|null, on_new, routes[{entry_id, label, route, wave, project, paths[], target old|new, switched_at, switched_by, parity{score, green, total}|null}]}`.
-- Maintainer: `POST .../gateway/key` → `{key (shown once; only a SHA-256 is stored), header, config_path}`; `POST .../gateway/switch {entry_id, target, note?}` (to `new` only when the route is green in the latest succeeded replay, has a path, and the gateway is not rolled back: 400/409 otherwise); `POST .../gateway/rollback` (every route to old, `force_old`); `POST .../gateway/resume`. Each change increments `version`. Audit `migration.gateway_key|switch|rollback|resume`.
+- Maintainer: `POST .../gateway/key` → `{key (shown once; only a SHA-256 is stored), header, config_path}`; `POST .../gateway/switch {entry_id, target, note?}` (to `new` only when the route is green in the latest succeeded replay, has a path, and the gateway is not rolled back: 400/409 otherwise); `POST .../gateway/rollback` (every route to old, `force_old`); `POST .../gateway/resume`. Each change increments `version`. Audit `migration.gateway_key|switch|rollback|resume`. Since 4.7 `switch` to `new` is refused (403): use requests.
 - Gateway (no user session): `GET /api/migration/gateway-config/{plan_id}` with header `X-DevAtlas-Gateway-Key` → `{version, forceOld, routes[{id, label, paths[], methods[], target}]}`; 401 for an unknown plan or key, 403 when the Migration Assistant is off. Route states are stored under `gateway.routes.<sha1(entry_id)[:20]>` because entry ids contain dots.
 
 ## Migration assistant (phase 4.6: System.Web adapters)
@@ -394,3 +394,12 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - Old app (SDK-style or PackageReference only): `Microsoft.AspNetCore.SystemWebAdapters.FrameworkServices` 2.3.0, `GeneratedBindingRedirectsAction=Overwrite` (MSBuild.SDK.SystemWeb), `SystemWebAdapterConfiguration.AddSystemWebAdapters(this)…AddRemoteAppServer(RemoteAppApiKey).AddSessionServer().AddAuthenticationServer()` at the start of `Application_Start`, `SystemWebAdapterModule` and an empty `RemoteAppApiKey` in Web.config. Classic packages.config projects get a note instead.
 - Run results add `net10.adapters {changed[], notes[]}`.
 - Phase 2 change: the SDK-style step leaves `Microsoft.CodeDom.Providers.DotNetCompilerPlatform` and `Microsoft.Net.Compilers` to MSBuild.SDK.SystemWeb, moves Web.config `<system.codedom>` to version 3.6.0.0 and sets `GeneratedBindingRedirectsAction=Overwrite`.
+
+## Migration assistant (phase 4.7: parity dashboard and two-person switching)
+
+- Collection `gateway_requests {plan_id, entry_id, label, target: new, status: pending|approved|rejected|cancelled, note, parity, requested_by{id,name}, requested_at, decided_by?{id,name}, decided_at?, decision_note?}`.
+- `POST /api/migration/plans/{id}/gateway/requests {entry_id, note?}` (maintainer): 400 unless the route is green, has a path and the gateway is not rolled back; 409 if it is already on new or has a pending request. Audit `migration.gateway_request`.
+- `POST /api/migration/gateway/requests/{rid}/approve {note?}` (owner, not the requester): parity checked again (400), then the switch; audit `migration.gateway_approve` and `migration.gateway_switch` with `detail.requested_by`.
+- `POST /api/migration/gateway/requests/{rid}/reject {note?}` (owner, or the requester to withdraw): status `rejected` or `cancelled`; audit `migration.gateway_reject`. Decided requests: 409.
+- `POST .../gateway/switch {target: old}` stays one-step (maintainer) and cancels pending requests for the route.
+- `GET .../gateway` rows add `history[]` (scores of the last 6 succeeded replays, oldest first) and `request` (pending or null); the view adds `pending[]` and `recent_decisions[]` (last 10).

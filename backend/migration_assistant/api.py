@@ -24,7 +24,7 @@ import httpx
 
 from . import characterize, gateway, parity, planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -193,6 +193,7 @@ def build_router(ctx: Context) -> APIRouter:
                    "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "recordings": (await db.parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count}
         await db.parity_replays.delete_many({"plan_id": p["_id"]})
+        await db.gateway_requests.delete_many({"plan_id": p["_id"]})
         await db.parity_sql.delete_many({"plan_id": p["_id"]})
         await db.migration_plans.delete_one({"_id": p["_id"]})
         await ctx.audit(user, "migration.plan_delete", p["name"], {"codebase": p["codebase"], **removed})
@@ -947,8 +948,19 @@ def build_router(ctx: Context) -> APIRouter:
     # ------------------------------------------------------------------ 4.5 the strangler-fig gateway
 
     async def latest_parity(p: dict) -> dict:
-        r = await ctx.get_db().parity_replays.find_one({"plan_id": p["_id"], "status": "succeeded"}, sort=[("started_at", -1)])
-        return {"replay": r, "routes": {g["entry_id"]: g for g in (r or {}).get("routes") or []}}
+        reps = await ctx.get_db().parity_replays.find({"plan_id": p["_id"], "status": "succeeded"}).sort("started_at", -1).limit(6).to_list(6)
+        r = reps[0] if reps else None
+        history: dict = {}
+        for rep in reversed(reps):   # oldest first: the trend of each route over the last replays (4.7)
+            for g in rep.get("routes") or []:
+                history.setdefault(g["entry_id"], []).append(g["score"])
+        return {"replay": r, "routes": {g["entry_id"]: g for g in (r or {}).get("routes") or []}, "history": history}
+
+    def request_out(r: dict) -> dict:
+        return {"id": str(r["_id"]), "entry_id": r["entry_id"], "label": r.get("label"), "target": r["target"], "status": r["status"], "note": r.get("note"),
+                "parity": r.get("parity"), "requested_by": (r.get("requested_by") or {}).get("name"), "requested_by_id": (r.get("requested_by") or {}).get("id"),
+                "requested_at": ctx.iso(r.get("requested_at")), "decided_by": (r.get("decided_by") or {}).get("name"), "decided_at": ctx.iso(r.get("decided_at")),
+                "decision_note": r.get("decision_note")}
 
     def gw_targets(g: dict) -> dict:
         """Route states are stored under a hash of the entry id (entry ids contain dots, which MongoDB reads as nesting)."""
@@ -961,6 +973,8 @@ def build_router(ctx: Context) -> APIRouter:
         table = gateway.route_table(entries, targets, await learned_paths(p), g.get("version", 0), g.get("force_old", False))
         routable = {r["id"]: r for r in table["routes"]}
         par = await latest_parity(p)
+        pending = {r["entry_id"]: request_out(r) async for r in ctx.get_db().gateway_requests.find({"plan_id": p["_id"], "status": "pending"})}
+        recent = [request_out(r) async for r in ctx.get_db().gateway_requests.find({"plan_id": p["_id"], "status": {"$ne": "pending"}}).sort("decided_at", -1).limit(10)]
         rows = []
         for e in sorted(entries, key=lambda x: (x.get("wave") or 0, x["label"])):
             st = targets.get(e["entry_id"]) or {}
@@ -968,12 +982,13 @@ def build_router(ctx: Context) -> APIRouter:
             rows.append({"entry_id": e["entry_id"], "label": e["label"], "route": e["route"], "wave": e["wave"], "project": e["project"],
                          "paths": (routable.get(e["entry_id"]) or {}).get("paths") or [], "target": st.get("target", "old"),
                          "switched_at": ctx.iso(st.get("at")), "switched_by": st.get("by"),
-                         "parity": {"score": pr["score"], "green": pr["green"], "total": pr["total"]} if pr else None})
+                         "parity": {"score": pr["score"], "green": pr["green"], "total": pr["total"]} if pr else None,
+                         "history": par["history"].get(e["entry_id"], []), "request": pending.get(e["entry_id"])})
         rep = par["replay"]
         return {"version": g.get("version", 0), "force_old": g.get("force_old", False), "key_hint": g.get("key_hint"), "key_created_at": ctx.iso(g.get("key_at")),
                 "last_poll": ctx.iso(g.get("last_poll")), "config_path": f"/api/migration/gateway-config/{p['_id']}", "key_header": gateway.KEY_HEADER,
                 "replay": {"id": str(rep["_id"]), "at": ctx.iso(rep.get("started_at")), "score": rep.get("score"), "threshold": rep["rules"]["threshold"]} if rep else None,
-                "on_new": sum(1 for r in rows if r["target"] == "new"), "routes": rows}
+                "on_new": sum(1 for r in rows if r["target"] == "new"), "routes": rows, "pending": list(pending.values()), "recent_decisions": recent}
 
     async def bump_gateway(p: dict, sets: dict) -> None:
         await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {**sets, "updated_at": ctx.now()}, "$inc": {"gateway.version": 1}})
@@ -993,28 +1008,103 @@ def build_router(ctx: Context) -> APIRouter:
         await ctx.audit(user, "migration.gateway_key", p["name"], {"hint": key[-4:]})
         return {"key": key, "header": gateway.KEY_HEADER, "config_path": f"/api/migration/gateway-config/{p['_id']}"}
 
-    @router.post("/plans/{plan_id}/gateway/switch")
-    async def gateway_switch(plan_id: str, body: GatewaySwitchIn, user: dict = Depends(ctx.require_maintainer)):
-        await enabled()
-        p = await load_plan(plan_id)
-        view = await gateway_view(p)
-        entry_id = body.entry_id
+    def route_row(view: dict, entry_id: str) -> dict:
         row = next((r for r in view["routes"] if r["entry_id"] == entry_id), None)
         if not row:
             raise HTTPException(404, "That entry point is not in this plan.")
+        return row
+
+    def can_go_new(view: dict, row: dict) -> None:
+        if view["force_old"]:
+            raise HTTPException(409, "Everything is rolled back to the old app. Resume the gateway before switching routes.")
+        if not row["paths"]:
+            raise HTTPException(400, "The gateway has no path to match for this entry point yet. Record it on the new app so DevAtlas learns its path.")
+        if not (row["parity"] or {}).get("green"):
+            raise HTTPException(400, "Only green routes can move to the new app. Replay and compare until this route reaches the threshold.")
+
+    async def apply_switch(p: dict, row: dict, target: str, user: dict, note: str | None, approved: dict | None = None) -> None:
+        await bump_gateway(p, {f"gateway.routes.{gateway.route_key(row['entry_id'])}": {
+            "entry_id": row["entry_id"], "target": target, "at": ctx.now(), "by": user["name"], "note": note,
+            "requested_by": (approved or {}).get("requested_by", {}).get("name") if approved else None}})
+        await ctx.audit(user, "migration.gateway_switch", p["name"], {"entry": row["label"], "to": target, "parity": (row["parity"] or {}).get("score"), "note": note,
+                                                                      "requested_by": (approved or {}).get("requested_by", {}).get("name") if approved else None})
+
+    @router.post("/plans/{plan_id}/gateway/switch")
+    async def gateway_switch(plan_id: str, body: GatewaySwitchIn, user: dict = Depends(ctx.require_maintainer)):
+        """Back to the old app needs one person. To the new app needs a request and an owner's approval (4.7)."""
+        await enabled()
+        p = await load_plan(plan_id)
+        view = await gateway_view(p)
+        row = route_row(view, body.entry_id)
         if body.target == row["target"]:
             return view
         if body.target == "new":
-            if view["force_old"]:
-                raise HTTPException(409, "Everything is rolled back to the old app. Resume the gateway before switching routes.")
-            if not row["paths"]:
-                raise HTTPException(400, "The gateway has no path to match for this entry point yet. Record it on the new app so DevAtlas learns its path.")
-            if not (row["parity"] or {}).get("green"):
-                raise HTTPException(400, "Only green routes can move to the new app. Replay and compare until this route reaches the threshold.")
-        await bump_gateway(p, {f"gateway.routes.{gateway.route_key(entry_id)}": {"entry_id": entry_id, "target": body.target, "at": ctx.now(), "by": user["name"], "note": body.note}})
-        await ctx.audit(user, "migration.gateway_switch", p["name"], {"entry": row["label"], "to": body.target,
-                                                                      "parity": (row["parity"] or {}).get("score"), "note": body.note})
+            raise HTTPException(403, "Moving a route to the new app needs two people: a maintainer requests it and an owner approves it.")
+        await apply_switch(p, row, "old", user, body.note)
+        await ctx.get_db().gateway_requests.update_many({"plan_id": p["_id"], "entry_id": row["entry_id"], "status": "pending"},
+                                                        {"$set": {"status": "cancelled", "decided_by": {"id": user["id"], "name": user["name"]}, "decided_at": ctx.now(),
+                                                                  "decision_note": "route switched back to the old app"}})
         return await gateway_view(await load_plan(plan_id))
+
+    @router.post("/plans/{plan_id}/gateway/requests")
+    async def gateway_request(plan_id: str, body: GatewayRequestIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        p = await load_plan(plan_id)
+        view = await gateway_view(p)
+        row = route_row(view, body.entry_id)
+        if row["target"] == "new":
+            raise HTTPException(409, "This route already goes to the new app.")
+        if row["request"]:
+            raise HTTPException(409, "There is already a request for this route.")
+        can_go_new(view, row)
+        doc = {"plan_id": p["_id"], "entry_id": row["entry_id"], "label": row["label"], "target": "new", "status": "pending", "note": body.note,
+               "parity": row["parity"], "requested_by": {"id": user["id"], "name": user["name"]}, "requested_at": ctx.now()}
+        await ctx.get_db().gateway_requests.insert_one(doc)
+        await ctx.audit(user, "migration.gateway_request", p["name"], {"entry": row["label"], "to": "new", "parity": (row["parity"] or {}).get("score"), "note": body.note})
+        return await gateway_view(await load_plan(plan_id))
+
+    async def load_request(request_id: str) -> tuple[dict, dict]:
+        r = await ctx.get_db().gateway_requests.find_one({"_id": oid(request_id, "request")})
+        if not r:
+            raise HTTPException(404, "That request does not exist.")
+        if r["status"] != "pending":
+            raise HTTPException(409, f"That request is already {r['status']}.")
+        p = await ctx.get_db().migration_plans.find_one({"_id": r["plan_id"]})
+        if not p:
+            raise HTTPException(404, "That plan does not exist.")
+        return r, p
+
+    async def decide(r: dict, user: dict, status: str, note: str | None) -> None:
+        await ctx.get_db().gateway_requests.update_one({"_id": r["_id"], "status": "pending"}, {"$set": {
+            "status": status, "decided_by": {"id": user["id"], "name": user["name"]}, "decided_at": ctx.now(), "decision_note": note}})
+
+    @router.post("/gateway/requests/{request_id}/approve")
+    async def gateway_approve(request_id: str, body: GatewayDecisionIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        r, p = await load_request(request_id)
+        if user.get("role") != "owner":
+            raise HTTPException(403, "Only an owner can approve moving a route to the new app.")
+        if (r.get("requested_by") or {}).get("id") == user["id"]:
+            raise HTTPException(403, "Someone other than the requester must approve it.")
+        view = await gateway_view(p)
+        row = route_row(view, r["entry_id"])
+        can_go_new(view, row)   # parity may have changed since the request
+        await decide(r, user, "approved", body.note)
+        await apply_switch(p, row, "new", user, body.note or r.get("note"), approved=r)
+        await ctx.audit(user, "migration.gateway_approve", p["name"], {"entry": row["label"], "requested_by": r["requested_by"]["name"],
+                                                                       "parity": (row["parity"] or {}).get("score"), "note": body.note})
+        return await gateway_view(await load_plan(str(p["_id"])))
+
+    @router.post("/gateway/requests/{request_id}/reject")
+    async def gateway_reject(request_id: str, body: GatewayDecisionIn, user: dict = Depends(ctx.require_maintainer)):
+        await enabled()
+        r, p = await load_request(request_id)
+        mine = (r.get("requested_by") or {}).get("id") == user["id"]
+        if user.get("role") != "owner" and not mine:
+            raise HTTPException(403, "Only an owner or the requester can turn a request down.")
+        await decide(r, user, "cancelled" if mine else "rejected", body.note)
+        await ctx.audit(user, "migration.gateway_reject", p["name"], {"entry": r.get("label"), "requested_by": r["requested_by"]["name"], "withdrawn": mine, "note": body.note})
+        return await gateway_view(await load_plan(str(p["_id"])))
 
     @router.post("/plans/{plan_id}/gateway/rollback")
     async def gateway_rollback(plan_id: str, user: dict = Depends(ctx.require_maintainer)):

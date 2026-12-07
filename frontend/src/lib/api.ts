@@ -451,10 +451,17 @@ export interface ParityResult {
 export interface GatewayRouteRow {
   entry_id: string; label: string; route: string; wave: number | null; project: string | null; paths: string[]; target: "old" | "new";
   switched_at: string | null; switched_by: string | null; parity: { score: number; green: boolean; total: number } | null;
+  history: number[]; request: GatewayRequest | null;
+}
+export interface GatewayRequest {
+  id: string; entry_id: string; label: string | null; target: "new" | "old"; status: "pending" | "approved" | "rejected" | "cancelled"; note: string | null;
+  parity: { score: number; green: boolean; total: number } | null; requested_by: string | null; requested_by_id: string | null; requested_at: string | null;
+  decided_by: string | null; decided_at: string | null; decision_note: string | null;
 }
 export interface GatewayView {
   version: number; force_old: boolean; key_hint: string | null; key_created_at: string | null; last_poll: string | null; config_path: string; key_header: string;
   replay: { id: string; at: string | null; score: number | null; threshold: number } | null; on_new: number; routes: GatewayRouteRow[];
+  pending: GatewayRequest[]; recent_decisions: GatewayRequest[];
 }
 export interface RecordingSummary {
   total: number; entry_points: number; covered_both: number; recorded_any: number; unmatched: { old: number; new: number }; sql_events?: number; sql_unlinked?: number;

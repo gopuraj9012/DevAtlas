@@ -95,29 +95,50 @@ def gw_ctx(client, maintainer, db):
         db[coll].delete_many({"codebase": cb})
     db.projects.delete_many({"codebase": cb})
     db.articles.delete_many({"project": {"$in": [p["name"] for p in r.json()["projects"]]}})
-    for coll in ("migration_plans", "migration_items", "transformation_runs", "parity_recordings", "parity_replays", "parity_results"):
+    for coll in ("migration_plans", "migration_items", "transformation_runs", "parity_recordings", "parity_replays", "parity_results", "gateway_requests"):
         db[coll].delete_many({})
 
 
-def test_gateway_api(client, maintainer, member, gw_ctx, db):
+def test_gateway_api(client, maintainer, member, owner, gw_ctx, db):
     pid = gw_ctx["plan"]["id"]
     v = client.get(f"/api/migration/plans/{pid}/gateway", **{H: member[H]}).json()
     assert v["version"] == 0 and not v["force_old"] and v["key_hint"] is None and v["replay"] is None and v["routes"]
     home = next(r for r in v["routes"] if r["label"].startswith("HomeController.Index"))
     assert home["target"] == "old" and home["paths"] and home["parity"] is None
     sw = lambda target, who=maintainer: client.post(f"/api/migration/plans/{pid}/gateway/switch", json={"entry_id": home["entry_id"], "target": target}, **{H: who[H]})  # noqa: E731
-    assert sw("new", member).status_code == 403
-    r = sw("new")
+    ask = lambda who=maintainer, note=None: client.post(f"/api/migration/plans/{pid}/gateway/requests", json={"entry_id": home["entry_id"], "note": note}, **{H: who[H]})  # noqa: E731
+    decide = lambda rid, what, who=owner: client.post(f"/api/migration/gateway/requests/{rid}/{what}", json={"note": "ok"}, **{H: who[H]})  # noqa: E731
+
+    def switch_new():   # 4.7: a maintainer requests, an owner approves
+        r = ask()
+        if r.status_code != 200:
+            return r
+        rid = next(x for x in r.json()["routes"] if x["entry_id"] == home["entry_id"])["request"]["id"]
+        return decide(rid, "approve")
+
+    assert sw("new").status_code == 403                                                  # never in one step
+    assert ask(member).status_code == 403
+    r = ask()
     assert r.status_code == 400 and "green" in r.json()["detail"]                       # never replayed
     db.parity_replays.insert_one({"plan_id": ObjectId(pid), "status": "succeeded", "started_at": datetime.now(timezone.utc), "rules": {"threshold": 95}, "score": 90.0,
                                   "routes": [{"entry_id": home["entry_id"], "score": 80.0, "green": False, "total": 5, "equal": 4}]})
-    assert sw("new").status_code == 400                                                  # replayed, but not green
+    assert ask().status_code == 400                                                      # replayed, but not green
     db.parity_replays.insert_one({"plan_id": ObjectId(pid), "status": "succeeded", "started_at": datetime.now(timezone.utc), "rules": {"threshold": 95}, "score": 100.0,
                                   "routes": [{"entry_id": home["entry_id"], "score": 100.0, "green": True, "total": 5, "equal": 5}]})
-    r = sw("new")
+    r = ask(note="parity 100% for a week")
     assert r.status_code == 200, r.text
     row = next(x for x in r.json()["routes"] if x["entry_id"] == home["entry_id"])
-    assert row["target"] == "new" and row["switched_by"] and r.json()["version"] == 1 and r.json()["on_new"] == 1
+    req = row["request"]
+    assert row["target"] == "old" and req["status"] == "pending" and req["requested_by"] and r.json()["pending"][0]["id"] == req["id"]
+    assert row["history"] == [80.0, 100.0] and r.json()["version"] == 0
+    assert ask().status_code == 409                                                      # one request per route
+    assert decide(req["id"], "approve", maintainer).status_code == 403                  # only an owner approves
+    r = decide(req["id"], "approve")
+    assert r.status_code == 200, r.text
+    row = next(x for x in r.json()["routes"] if x["entry_id"] == home["entry_id"])
+    assert row["target"] == "new" and row["switched_by"] and row["request"] is None and r.json()["version"] == 1 and r.json()["on_new"] == 1
+    assert r.json()["recent_decisions"][0]["status"] == "approved"
+    assert decide(req["id"], "approve").status_code == 409                              # decided already
 
     # the gateway's own endpoint: no session, only the plan's key
     cfg = f"/api/migration/gateway-config/{pid}"
@@ -139,9 +160,25 @@ def test_gateway_api(client, maintainer, member, gw_ctx, db):
     assert r["force_old"] and r["on_new"] == 0 and r["version"] == 2
     t = client.get(cfg, headers={gateway.KEY_HEADER: k2["key"]}).json()
     assert t["forceOld"] and all(x["target"] == "old" for x in t["routes"])
-    assert sw("new").status_code == 409
+    assert ask().status_code == 409
     r = client.post(f"/api/migration/plans/{pid}/gateway/resume", **{H: maintainer[H]}).json()
     assert not r["force_old"] and r["on_new"] == 0
-    assert sw("new").status_code == 200 and sw("old").json()["on_new"] == 0
+    assert switch_new().status_code == 200 and sw("old").json()["on_new"] == 0
+
+    # an owner cannot approve their own request; the requester can withdraw it; an owner can reject
+    rid = next(x for x in ask(owner).json()["routes"] if x["entry_id"] == home["entry_id"])["request"]["id"]
+    assert decide(rid, "approve").status_code == 403
+    assert decide(rid, "reject").json()["recent_decisions"][0]["status"] == "cancelled"
+    rid = next(x for x in ask().json()["routes"] if x["entry_id"] == home["entry_id"])["request"]["id"]
+    assert decide(rid, "reject", member).status_code == 403
+    assert decide(rid, "reject").json()["recent_decisions"][0]["status"] == "rejected"
+    # parity is checked again at approval time
+    rid = next(x for x in ask().json()["routes"] if x["entry_id"] == home["entry_id"])["request"]["id"]
+    db.parity_replays.insert_one({"plan_id": ObjectId(pid), "status": "succeeded", "started_at": datetime.now(timezone.utc), "rules": {"threshold": 95}, "score": 60.0,
+                                  "routes": [{"entry_id": home["entry_id"], "score": 60.0, "green": False, "total": 5, "equal": 3}]})
+    assert decide(rid, "approve").status_code == 400
     acts = {a["action"] for a in db.audit.find({"action": {"$regex": "^migration.gateway"}})}
-    assert acts >= {"migration.gateway_switch", "migration.gateway_key", "migration.gateway_rollback", "migration.gateway_resume"}
+    assert acts >= {"migration.gateway_switch", "migration.gateway_key", "migration.gateway_rollback", "migration.gateway_resume",
+                    "migration.gateway_request", "migration.gateway_approve", "migration.gateway_reject"}
+    sw_audit = db.audit.find_one({"action": "migration.gateway_switch", "detail.to": "new"})
+    assert sw_audit["detail"]["requested_by"] == maintainer["user"]["name"] and sw_audit["actor_email"] == owner["user"]["email"]   # two people, both recorded

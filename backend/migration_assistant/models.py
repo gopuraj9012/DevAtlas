@@ -25,6 +25,7 @@ COLLECTIONS = {
     "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
     "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)], [("replay_id", 1), ("route", 1)]],
     "parity_replays": [[("plan_id", 1), ("started_at", -1)]],
+    "gateway_requests": [[("plan_id", 1), ("status", 1), ("requested_at", -1)]],
     "parity_sql": [[("plan_id", 1), ("recording_id", 1), ("t", 1)]],
     "parity_recordings": [[("plan_id", 1), ("entry_id", 1), ("side", 1)], [("plan_id", 1), ("rid", 1)], [("plan_id", 1), ("at", -1)]],
 }
@@ -99,6 +100,15 @@ class ReplayIn(BaseModel):
     entry_ids: list[str] = Field(default_factory=list, max_length=2000)
     include_unsafe: bool = False      # also replay POST/PUT/DELETE (they change data in the test environment)
     limit: int = Field(default=200, ge=1, le=2000)
+
+
+class GatewayRequestIn(BaseModel):
+    entry_id: str = Field(min_length=1, max_length=1000)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class GatewayDecisionIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
 
 
 class GatewaySwitchIn(BaseModel):
