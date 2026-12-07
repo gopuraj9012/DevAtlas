@@ -424,6 +424,7 @@ export interface MigrationPlan {
   baseline: { score: number; band: string; effort: MigrationEffort | null; blockers: number; at: string } | null;
   created_at: string | null; created_by: string; updated_at: string | null; updated_by: string; counts: { items: number; done: number; runs: number; parity: number; recordings?: number };
   recorder?: RecorderRules;
+  ai_enabled?: boolean; ai_enabled_by?: string | null; ai_ready?: boolean;
 }
 export interface RecorderRules { mask_headers: string[]; mask_fields: string[]; mask_patterns: string[] }
 export interface RecordingPart { headers: Record<string, string>; content_type: string | null; body: string | null; size: number | null; truncated: boolean }
@@ -468,7 +469,7 @@ export interface RecordingSummary {
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "codebehind" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -491,7 +492,12 @@ export interface MigrationRun {
     gateway?: { project: string; notes: string[] } | null;
     adapters?: { changed: string[]; notes: string[] } | null;
     razor_pages?: { pages: RazorPageResult[]; notes: string[] } | null;
+    codebehind?: CodeBehindResult | null;
   } | null;
+}
+export interface CodeBehindResult {
+  projects: { project: string; build_ok: boolean; methods: { page: string; method: string; how: string }[]; errors: { file: string; line: number; code: string; message: string }[] }[];
+  translated: number; stubbed: number; ai: number; ai_usage: { calls?: number; model?: string; input_tokens?: number; output_tokens?: number }; notes: string[]; ai_used?: boolean;
 }
 export interface RazorPageResult {
   project: string; page: string; razor: string; route: string; handlers: string[]; properties: number; todos: number;

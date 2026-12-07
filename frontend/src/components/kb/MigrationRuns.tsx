@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download, GitPullRequest, Play, Trash2, Wrench } from "lucide-react";
+import { Download, GitPullRequest, Play, Sparkles, Trash2, Wrench } from "lucide-react";
 import { api, download, type FixRule, type MigrationPlan, type MigrationRun, type RunStep } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -19,6 +20,7 @@ const STEPS: { id: RunStep; label: string; text: string }[] = [
 const CONVERT_STEPS: { id: RunStep; label: string; text: string }[] = [
   { id: "scaffold", label: "Create the .NET 10 projects", text: "A .NET 10 project per old project in src.net10/, same folders: Program.cs from Global.asax and App_Start, appsettings.json from web.config (secrets replaced by placeholders), views with bundles turned into tags, static files in wwwroot, packages mapped. The old projects stay as they are." },
   { id: "razor_pages", label: "Web Forms to Razor Pages", text: "For Web Forms projects: one Razor Page per .aspx at its old URL, layouts from master pages, view components from user controls, form fields and validators as bound properties with DataAnnotations, buttons as OnPost handlers, GridView and Repeater as loops. Handlers are stubs that carry the old code-behind as comments." },
+  { id: "codebehind", label: "Translate the code-behind", text: "Each code-behind method becomes a private method of its page model, run in Web Forms order (Page_Init, Page_Load, the handler, Page_PreRender). Rules translate controls, IsPostBack, ViewState (kept in a protected hidden field), Session, Application, redirects and validation. The project is compiled and any method that does not build goes back to a stub with a TODO. With AI on for this codebase, those methods are sent one at a time (secrets masked) and kept only if they compile, marked as AI-made." },
   { id: "rewrite", label: "Rewrite MVC and Web API code", text: "Roslyn rewrites in src.net10/: namespaces, action results, Request APIs, attributes, ApiController to ControllerBase with routes and verbs, ConfigurationManager and HttpContext.Current. TODO comments where a safe rewrite isn't possible." },
   { id: "recorder", label: "Add the request recorder", text: "Recorder middleware in each .NET 10 web app (off until DevAtlas:Recorder:Enabled is true) and a YARP proxy in src.net10/DevAtlas.Recorder that records traffic to the old app. Both mask personal data with the plan's rules and write parity-recordings/*.jsonl to import below." },
   { id: "adapters", label: "Share session and sign-in (System.Web adapters)", text: "Adds the System.Web adapters 2.3.0: in the .NET 10 app (remote session and authentication from the old app once RemoteApp:Url and RemoteApp:ApiKey are set) and, on this branch, in the old app (remote app server in Global.asax, module in Web.config). Session keys found in the old code are registered on both sides." },
@@ -83,6 +85,11 @@ function Net10Summary({ r }: { r: MigrationRun }) {
         <details><summary className="cursor-pointer text-[12.5px]">Razor Pages: {n.razor_pages.pages.length} page(s), {n.razor_pages.pages.reduce((k, p) => k + p.todos, 0)} TODO marker(s) in the markup</summary>
           <ul className="mt-1 max-h-[200px] overflow-auto pl-4 text-[11.5px]">{n.razor_pages.pages.map((p) => <li key={p.project + p.page}><span className="font-mono">{p.page}</span> to <span className="font-mono">{p.razor}</span> at {p.route}{p.handlers.length ? `; handlers ${p.handlers.join(", ")}` : ""}{p.todos ? `; ${p.todos} TODO` : ""}</li>)}</ul>
           {n.razor_pages.notes.length > 1 && <ul className="mt-1 max-h-[160px] overflow-auto pl-4 text-[11.5px] text-muted-foreground">{n.razor_pages.notes.slice(1).map((t, i) => <li key={i}>{t}</li>)}</ul>}</details>
+      )}
+      {n.codebehind && n.codebehind.projects.length > 0 && (
+        <details><summary className="cursor-pointer text-[12.5px]">Code-behind: {n.codebehind.translated} method(s) by rules, {n.codebehind.ai} by AI, {n.codebehind.stubbed} stub(s) with a TODO; build {n.codebehind.projects.every((p) => p.build_ok) ? "passes" : "still fails"}</summary>
+          <ul className="mt-1 max-h-[200px] overflow-auto pl-4 text-[11.5px]">{n.codebehind.projects.flatMap((p) => p.methods.map((m) => <li key={p.project + m.page + m.method}><span className="font-mono">{m.page}</span> {m.method}: <Pill tone={m.how === "rules" ? "green" : m.how === "stub" ? "amber" : "violet"}>{m.how}</Pill></li>))}</ul>
+          {n.codebehind.notes.length > 0 && <ul className="mt-1 max-h-[160px] overflow-auto pl-4 text-[11.5px] text-muted-foreground">{n.codebehind.notes.map((t, i) => <li key={i}>{t}</li>)}</ul>}</details>
       )}
       {n.adapters && <p className="text-[12.5px] text-muted-foreground">System.Web adapters: {n.adapters.changed.length} file(s) changed. {n.adapters.notes.join(" ")}</p>}
       {n.gateway && <p className="text-[12.5px] text-muted-foreground">Gateway: <span className="font-mono">{n.gateway.project}</span>. {n.gateway.notes.slice(1).join(" ")}</p>}
@@ -178,6 +185,27 @@ function RunDetail({ runId, canEdit, onClose }: { runId: string; canEdit: boolea
   );
 }
 
+function PlanAI({ plan }: { plan: MigrationPlan }) {
+  const { isOwner } = useAuth();
+  const qc = useQueryClient();
+  const set = useMutation({
+    mutationFn: (enabled: boolean) => api<MigrationPlan>(`/migration/plans/${plan.id}/ai`, { method: "PUT", body: { enabled } }),
+    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["migration"] }); toast.success(p.ai_enabled ? "AI is on for this codebase" : "AI is off for this codebase"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2 text-[12.5px]">
+      <Sparkles className="h-4 w-4 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">AI help for translation: {plan.ai_enabled ? "on" : "off"}</span>
+        <span className="block text-muted-foreground">Off by default. When on (and AI is set up in Admin → Settings), code the rules cannot translate is sent to the AI provider one method at a time, with connection strings and secrets masked. Its code is kept only if it compiles, and is marked as AI-made.</span>
+      </span>
+      {isOwner ? <Button size="sm" variant="secondary" loading={set.isPending} onClick={() => set.mutate(!plan.ai_enabled)}>{plan.ai_enabled ? "Switch off" : "Switch on"}</Button>
+        : <span className="text-muted-foreground">Only an owner can change this.</span>}
+    </div>
+  );
+}
+
 export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit: boolean }) {
   const qc = useQueryClient();
   const runs = useQuery({
@@ -207,6 +235,7 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
           <p className="max-w-[720px] text-[12.5px] text-muted-foreground">Automated changes on a migration branch: preparation on .NET Framework (SDK-style projects, 4.8, multi-targeted libraries, code fixes), then a .NET 10 copy side by side in src.net10/. DevAtlas builds the result. It works in a separate git worktree and never edits your folder.</p></div>
         {canEdit && <Button className="ml-auto" onClick={() => { setPath(plan.source_path ?? path); setStart(true); }} disabled={busy}><Play /> {busy ? "Run in progress" : "New run"}</Button>}
       </div>
+      {canEdit && <div className="mt-3"><PlanAI plan={plan} /></div>}
       {list.length > 0 ? (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[680px] text-[13px]">
@@ -248,7 +277,8 @@ export function MigrationRuns({ plan, canEdit }: { plan: MigrationPlan; canEdit:
               {CONVERT_STEPS.map((s) => (
                 <label key={s.id} className="flex gap-2.5 rounded-lg border border-border p-2 text-[13px]">
                   <input type="checkbox" checked={steps.includes(s.id)} onChange={() => setSteps(toggle(steps, s.id))} className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" />
-                  <span><span className="font-medium">{s.label}</span><span className="block text-[12px] text-muted-foreground">{s.text}</span></span>
+                  <span><span className="font-medium">{s.label}</span><span className="block text-[12px] text-muted-foreground">{s.text}</span>
+                    {s.id === "codebehind" && <span className="mt-1 block text-[12px]">{plan.ai_enabled ? (plan.ai_ready ? `AI is on for this codebase (switched on by ${plan.ai_enabled_by ?? "an owner"}).` : "AI is on for this codebase, but not set up on the server (Admin → Settings), so this run uses rules only.") : "Rules only: AI is off for this codebase."}</span>}</span>
                 </label>
               ))}
             </div>

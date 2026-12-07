@@ -182,3 +182,17 @@ def test_gateway_api(client, maintainer, member, owner, gw_ctx, db):
                     "migration.gateway_request", "migration.gateway_approve", "migration.gateway_reject"}
     sw_audit = db.audit.find_one({"action": "migration.gateway_switch", "detail.to": "new"})
     assert sw_audit["detail"]["requested_by"] == maintainer["user"]["name"] and sw_audit["actor_email"] == owner["user"]["email"]   # two people, both recorded
+
+
+def test_plan_ai_switch(client, maintainer, owner, gw_ctx, db):
+    """5.3: AI help is off by default; only an owner switches it, and it is audited."""
+    pid = gw_ctx["plan"]["id"]
+    p = client.get(f"/api/migration/plans/{pid}", **{H: maintainer[H]}).json()
+    assert p["ai_enabled"] is False and "ai_ready" in p
+    r = client.put(f"/api/migration/plans/{pid}/ai", json={"enabled": True}, **{H: maintainer[H]})
+    assert r.status_code == 403
+    r = client.put(f"/api/migration/plans/{pid}/ai", json={"enabled": True}, **{H: owner[H]})
+    assert r.status_code == 200 and r.json()["ai_enabled"] is True and r.json()["ai_enabled_by"] == owner["user"]["name"]
+    assert db.audit.find_one({"action": "migration.plan_ai", "detail.enabled": True})
+    r = client.put(f"/api/migration/plans/{pid}/ai", json={"enabled": False}, **{H: owner[H]})
+    assert r.json()["ai_enabled"] is False and r.json()["ai_enabled_by"] is None

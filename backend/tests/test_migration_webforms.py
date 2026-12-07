@@ -116,7 +116,7 @@ def test_razor_pages_generated(tmp_path):
     model = (new / "Pages/Contact.cshtml.cs").read_text(encoding="utf-8")
     assert '[BindProperty, Required(ErrorMessage = "Name is required."), StringLength(80)] public string? TxtName' in model
     assert '[BindProperty, Range(18, 120, ErrorMessage = "Age must be 18 to 120.")] public int? TxtAge' in model
-    assert 'RegularExpression(@"^[^@\s]+@[^@\s]+$"' in model and 'new SelectListItem("An order", "order")' in model
+    assert r'RegularExpression(@"^[^@\s]+@[^@\s]+$"' in model and 'new SelectListItem("An order", "order")' in model
     assert "public IActionResult OnPostSend()" in model and "// new ContactService().Send(txtName.Text" in model
     assert "public IActionResult OnPostClear()" in model and "if (!ModelState.IsValid)" not in model.split("OnPostClear")[1]
     products = (new / "Pages/Products.cshtml").read_text(encoding="utf-8")

@@ -161,3 +161,6 @@ Imports build a deep code map with a tree-sitter C# parser (`backend/code_index.
 
 ## Migration assistant, phase 5.2: Razor Pages skeletons (2026-12-07)
 `migration_assistant/razor.py` (`PageGen` renders the 5.1 tree per control type, collects properties and handlers; `_page_model_cs` writes the page model with the old Page_Load/handler/helper bodies as comments). The test Web Forms app (`tests/fixtures/webforms_shop`) scaffolds, generates, builds with no warnings and serves /, /Contact.aspx and /Products.aspx on .NET 10 (`test_razor_pages_build_and_run`). Pages keep their .aspx URLs on purpose, for the gateway and for parity. `test_unsupported_kinds_are_skipped` now uses WCF.
+
+## Migration assistant, phase 5.3: code-behind translation (2026-12-07)
+`migration_assistant/codebehind.py` (rules, the `WebFormsPageModel` helper C#, the compile-and-revert loop, the optional AI pass) and `migration_assistant/ai.py`. On the test shop all 11 methods translate by rules and the app builds with no warnings; `test_codebehind_build_and_run` posts the Contact form with its anti-forgery token, checks validation, redirect, the ViewState round trip on Products (offers and categories come back on a post back), a tampered state field (400) and the Session cart. AI is per plan (`ai_enabled`, owner only) on top of the Admin AI setting; tests fake the provider.

@@ -22,9 +22,10 @@ from pathlib import Path
 
 import httpx
 
+from . import ai as ai_mod
 from . import characterize, gateway, parity, planner, recorder, runner, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanAIIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
 
 @dataclass
@@ -78,6 +79,7 @@ def build_router(ctx: Context) -> APIRouter:
             "source_path": p.get("source_path"), "baseline": p.get("baseline"), "created_at": ctx.iso(p.get("created_at")), "created_by": p.get("created_by"),
             "updated_at": ctx.iso(p.get("updated_at")), "updated_by": p.get("updated_by"),
             "recorder": recorder.clean_rules(p.get("recorder")),
+            "ai_enabled": bool(p.get("ai_enabled")), "ai_enabled_by": p.get("ai_enabled_by"),
             "counts": counts or {"items": 0, "done": 0, "runs": 0, "parity": 0, "recordings": 0},
         }
 
@@ -171,7 +173,7 @@ def build_router(ctx: Context) -> APIRouter:
     async def get_plan(plan_id: str):
         await enabled()
         p = await load_plan(plan_id)
-        return plan_out(p, await counts(p["_id"]))
+        return {**plan_out(p, await counts(p["_id"])), "ai_ready": ai_ready(await ctx.get_settings())}
 
     @router.patch("/plans/{plan_id}")
     async def update_plan(plan_id: str, body: PlanUpdate, user: dict = Depends(ctx.require_maintainer)):
@@ -182,6 +184,23 @@ def build_router(ctx: Context) -> APIRouter:
             await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {**changes, "updated_at": ctx.now(), "updated_by": user["name"]}})
             await ctx.audit(user, "migration.plan_update", p["name"], {k: {"from": p.get(k), "to": v} for k, v in changes.items() if p.get(k) != v})
         return plan_out(await load_plan(plan_id), await counts(p["_id"]))
+
+    @router.put("/plans/{plan_id}/ai")
+    async def set_plan_ai(plan_id: str, body: PlanAIIn, user: dict = Depends(ctx.require_maintainer)):
+        """5.3: AI help for this codebase's translation steps. Off by default; only an owner switches it."""
+        await enabled()
+        if user.get("role") != "owner":
+            raise HTTPException(403, "Only an owner can switch AI on or off for a codebase.")
+        p = await load_plan(plan_id)
+        if bool(p.get("ai_enabled")) != body.enabled:
+            await ctx.get_db().migration_plans.update_one({"_id": p["_id"]}, {"$set": {
+                "ai_enabled": body.enabled, "ai_enabled_by": user["name"] if body.enabled else None, "updated_at": ctx.now(), "updated_by": user["name"]}})
+            await ctx.audit(user, "migration.plan_ai", p["name"], {"codebase": p["codebase"], "enabled": body.enabled})
+        s = await ctx.get_settings()
+        return {**plan_out(await load_plan(plan_id), await counts(p["_id"])), "ai_ready": ai_ready(s)}
+
+    def ai_ready(s: dict) -> bool:
+        return bool(s.get("ai_enabled")) and ai_mod.available(s.get("ai_provider") or "anthropic")
 
     @router.delete("/plans/{plan_id}")
     async def delete_plan(plan_id: str, user: dict = Depends(ctx.require_maintainer)):
@@ -426,9 +445,15 @@ def build_router(ctx: Context) -> APIRouter:
         except Exception:  # pragma: no cover - analyzer is optional
             analyzer = None
 
+        ai_cfg = None
+        if "codebehind" in body.steps and p.get("ai_enabled"):   # 5.3: only when an owner switched it on AND it is on in Admin settings
+            s = await ctx.get_settings()
+            if ai_ready(s):
+                ai_cfg = {"provider": s.get("ai_provider") or "anthropic", "model": s.get("ai_model") or None, "ollama_url": s.get("ollama_url")}
+
         def job() -> dict:
             out: dict = {"status": "running"}
-            state: dict = {"recorder_rules": p.get("recorder"), "characterize": char_input, "gateway": gw_input}
+            state: dict = {"recorder_rules": p.get("recorder"), "characterize": char_input, "gateway": gw_input, "ai": ai_cfg}
             try:
                 info = runner.prepare(rid, plan_key, src, branch, start)
                 out["workspace"] = info
@@ -438,7 +463,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages")} | {"gateway": state.get("gateway_out")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages", "codebehind")} | {"gateway": state.get("gateway_out")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):

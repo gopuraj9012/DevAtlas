@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import adapters, characterize, convert, gateway, net10, razor, recorder, workspace
+from . import adapters, characterize, codebehind, convert, gateway, net10, razor, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
-NET10_STEPS = {"scaffold", "razor_pages", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "codebehind", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
+NET10_STEPS = {"scaffold", "razor_pages", "codebehind", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -262,6 +262,12 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
             changed += ch
             notes += nt or ["No Web Forms project with a src.net10 copy: run the scaffold step first, on a Web Forms project."]
             state["razor_pages"] = {"pages": pages, "notes": nt[:40]}
+        elif step == "codebehind":
+            _log(run_id, "Translating Web Forms code-behind" + (" (AI on for this codebase)" if state.get("ai") else " (rules only)"))
+            ch, nt, rep = codebehind.translate_projects(base, projects, state.get("ai"))
+            changed += ch
+            notes += nt or ["No Web Forms project with a src.net10 copy: run the scaffold step first, on a Web Forms project."]
+            state["codebehind"] = {**rep, "notes": nt[:60], "ai": bool(state.get("ai"))}
         elif step == "adapters":
             ch, nt = adapters.add_adapters(base, projects)
             changed += ch

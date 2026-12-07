@@ -200,8 +200,9 @@ def translate_expr(code: str, in_item: bool, members: set[str]) -> tuple[str | N
 class PageGen:
     """Renders one page, master or user control and collects its page model."""
 
-    def __init__(self, model: dict, code_behind: str, site: dict, main_ph: dict[str, str], vc_names: dict[str, str]):
+    def __init__(self, model: dict, code_behind: str, site: dict, main_ph: dict[str, str], vc_names: dict[str, str], translate: bool = False):
         self.m = model
+        self.translate = translate
         self.cb = code_behind or ""
         self.site = site
         self.main_ph = main_ph
@@ -224,10 +225,11 @@ class PageGen:
         self.item_depth = 0
 
     # -- model members
-    def prop(self, line: str, name: str):
+    def prop(self, line: str, name: str, state: bool = False):
+        """state: Web Forms kept it in ViewState (5.3 marks it [ViewState] so it survives the post back)."""
         if name not in self.prop_names:
             self.prop_names.add(name)
-            self.props.append(line)
+            self.props.append(line.replace("    ", "    [ViewState] ", 1) if state and self.translate else line)
 
     def sets(self, cid: str | None, member: str) -> bool:
         return bool(cid) and re.search(rf"\b{re.escape(cid)}\.{member}\s*=(?!=)", self.cb) is not None
@@ -328,7 +330,7 @@ class PageGen:
         if self.item_depth == 0 and (self.sets(cid, "Visible") or a.get("visible", "").lower() == "false"):
             p = pascal(cid) + "Visible"
             default = "false" if a.get("visible", "").lower() == "false" else "true"
-            self.prop(f"    public bool {p} {{ get; set; }} = {default};", p)
+            self.prop(f"    public bool {p} {{ get; set; }} = {default};", p, state=True)
             return self.block(f"Model.{p}", html)
         if "<%" in a.get("visible", ""):
             return self.block(self.expr(a["visible"].strip("<%#>= ").rstrip("%")).lstrip("@") or "true", html)
@@ -420,7 +422,7 @@ class PageGen:
     def c_MultiView(self, nd, a, cid, P):
         views = [c for c in nd["children"] if c["t"] == "control" and c["name"] == "View"]
         p = P + "ActiveViewIndex"
-        self.prop(f"    public int {p} {{ get; set; }} = {a.get('activeviewindex', '-1')};", p)
+        self.prop(f"    public int {p} {{ get; set; }} = {a.get('activeviewindex', '-1')};", p, state=True)
         cases = "".join(f"\n    case {i}:\n        <text>{self.children(v)}</text>\n        break;" for i, v in enumerate(views))
         return f"@switch (Model.{p})\n{{{cases}\n}}"
 
@@ -446,7 +448,7 @@ class PageGen:
         inner = self.children(nd)
         if self.item_depth == 0 and (self.sets(cid, member) or (cid and static is None and not inner.strip())):
             p = P if member == "Text" else P + member
-            self.prop(f"    public string? {p} {{ get; set; }}{' = ' + cs_string(static) + ';' if static else ''}", p)
+            self.prop(f"    public string? {p} {{ get; set; }}{' = ' + cs_string(static) + ';' if static else ''}", p, state=True)
             return f"@Model.{p}"
         if static is not None:
             return self.attr_value(static)
@@ -469,7 +471,7 @@ class PageGen:
     def c_HyperLink(self, nd, a, cid, P):
         href = f"@Model.{P}NavigateUrl" if self.item_depth == 0 and self.sets(cid, "NavigateUrl") else self.attr_value(a.get("navigateurl", ""))
         if href.startswith("@Model."):
-            self.prop(f"    public string? {P}NavigateUrl {{ get; set; }} = {cs_string(a.get('navigateurl'))};", P + "NavigateUrl")
+            self.prop(f"    public string? {P}NavigateUrl {{ get; set; }} = {cs_string(a.get('navigateurl'))};", P + "NavigateUrl", state=True)
         txt = self.text_of(nd, a, cid, P)
         if a.get("imageurl"):
             txt = f'<img src="{self.attr_value(a["imageurl"])}" alt="{razor_text(a.get("text", ""))}" />'
@@ -481,7 +483,7 @@ class PageGen:
     def c_Image(self, nd, a, cid, P):
         src = f"@Model.{P}ImageUrl" if self.item_depth == 0 and self.sets(cid, "ImageUrl") else self.attr_value(a.get("imageurl", ""))
         if src.startswith("@Model."):
-            self.prop(f"    public string? {P}ImageUrl {{ get; set; }} = {cs_string(a.get('imageurl'))};", P + "ImageUrl")
+            self.prop(f"    public string? {P}ImageUrl {{ get; set; }} = {cs_string(a.get('imageurl'))};", P + "ImageUrl", state=True)
         return self.visible(nd, f'<img{self.attrs(nd["attrs"], {"src": src, "alt": self.attr_value(a.get("alternatetext", ""))})} />')
 
     # -- inputs
@@ -573,7 +575,7 @@ class PageGen:
         elif not items:
             src = " // TODO(DevAtlas): filled in code-behind (DataSource/DataBind)"
         self.prop(f"    public List<SelectListItem> {p} {{ get; set; }} = new() {{ {', '.join(vals)} }};{src}" if vals else
-                  f"    public List<SelectListItem> {p} {{ get; set; }} = new();{src}", p)
+                  f"    public List<SelectListItem> {p} {{ get; set; }} = new();{src}", p, state=True)
         return p
 
     def postback(self, cid: str | None, event: str) -> dict:
@@ -703,7 +705,7 @@ class PageGen:
         src = ""
         if a.get("datasourceid"):
             src = f" // filled from {a['datasourceid']} in OnGet"
-        self.prop(f"    public IEnumerable<{typ}> {P} {{ get; set; }} = Array.Empty<{typ}>();{src}", P)
+        self.prop(f"    public IEnumerable<{typ}> {P} {{ get; set; }} = Array.Empty<{typ}>();{src}", P, state=True)
         return f"Model.{P}"
 
     def loop(self, source: str, body: str, uses_index: bool) -> str:
@@ -820,7 +822,7 @@ class PageGen:
         if a.get("allowpaging", "").lower() == "true":
             size = a.get("pagesize") or "10"
             self.prop(f"    [BindProperty(SupportsGet = true)] public int {P}Page {{ get; set; }}", P + "Page")
-            self.prop(f"    public int {P}PageCount {{ get; set; }} = 1;", P + "PageCount")
+            self.prop(f"    public int {P}PageCount {{ get; set; }} = 1;", P + "PageCount", state=True)
             self.prop(f"    public const int {P}PageSize = {size};", P + "PageSize")
             pager = (f'<tr><td colspan="{max(1, len(cells))}">@for (var p = 0; p < Model.{P}PageCount; p++)\n{{<text>@if (p == Model.{P}Page)\n{{<text><span>@(p + 1)</span></text>}}\n'
                      f'else\n{{<text><a asp-route-{P}Page="@p">@(p + 1)</a></text>}} </text>}}</td></tr>')
@@ -839,7 +841,7 @@ class PageGen:
 
     def c_DetailsView(self, nd, a, cid, P):
         typ = a.get("itemtype") or "dynamic"
-        self.prop(f"    public {typ}? {P} {{ get; set; }}", P)
+        self.prop(f"    public {typ}? {P} {{ get; set; }}", P, state=True)
         fields = [c for c in (self.prop_children(nd, "Fields") or []) if c["t"] == "control"]
         self.item_depth += 1
         rows = "".join(f"<tr><td>{h}</td>{c}</tr>" for h, c in (self.grid_cell(f, None) for f in fields))
@@ -848,7 +850,7 @@ class PageGen:
 
     def c_FormView(self, nd, a, cid, P):
         typ = a.get("itemtype") or "dynamic"
-        self.prop(f"    public {typ}? {P} {{ get; set; }}", P)
+        self.prop(f"    public {typ}? {P} {{ get; set; }}", P, state=True)
         item = self.in_item(self.prop_children(nd, "ItemTemplate"))
         if self.prop_children(nd, "EditItemTemplate") or self.prop_children(nd, "InsertItemTemplate"):
             self.notes.append(f"FormView {cid}: edit and insert templates need their own form fields (TODO).")
@@ -927,7 +929,8 @@ def _wrap_form(gen: PageGen, html: str) -> str:
     """One <form method=post> around a block that has fields or buttons (Web Forms had one form around the page)."""
     if re.search(r"<(input|select|textarea|button)\b", html):
         enc = ' enctype="multipart/form-data"' if gen.multipart else ""
-        return f'<form method="post"{enc}>{html}</form>'
+        state = '<input type="hidden" name="__DEVATLASSTATE" value="@Model.SaveViewState()" />' if gen.translate else ""
+        return f'<form method="post"{enc}>{state}{html}</form>'
     return html
 
 
@@ -1035,8 +1038,13 @@ def _pick_main(site: dict) -> dict[str, str]:
     return out
 
 
-def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str) -> dict:
-    """Write Razor Pages, layouts and view components into new_dir. Returns {files, notes, pages[], todos}."""
+def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str, translate: bool = False, overrides: dict | None = None) -> dict:
+    """Razor Pages, layouts and view components for new_dir. Returns {files, notes, pages[], todos, models{file: page}, gens{page: PageGen}}.
+    translate (5.3): page models with the code-behind translated; overrides: page -> {method: (how, body)} from the compile loop."""
+    from . import codebehind
+    overrides = overrides or {}
+    models: dict[str, str] = {}
+    gens: dict[str, PageGen] = {}
     site = webforms.read_site(project_dir)
     pages = site["pages"]
     main = _pick_main(site)
@@ -1065,7 +1073,8 @@ def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str) -> d
         cb, cb_path = code_behind(rel, m)
         if cb_path and cb_path.lower().endswith(".vb"):
             notes.append(f"{rel}: VB.NET code-behind; the page model stubs carry it as comments for 5.3.")
-        gen = PageGen(m, cb, site, main, vc_names)
+        gen = PageGen(m, cb, site, main, vc_names, translate)
+        gens[rel] = gen
         folder = posixpath.dirname(rel)
         if m["kind"] == "master":
             body = gen.render(m["tree"])
@@ -1087,7 +1096,12 @@ def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str) -> d
             body = gen.render(m["tree"])
             ns = f"{root_ns}.ViewComponents"
             files[f"Pages/Shared/Components/{vc}/Default.cshtml"] = f"@* {GEN[3:]} from {rel}. *@\n@model {ns}.{vc}ViewComponent\n" + body.lstrip("\n")
-            files[f"ViewComponents/{vc}ViewComponent.cs"] = _page_model_cs(gen, ns, f"{vc}ViewComponent", "ViewComponent", rel, cb_path, "control")
+            if translate:
+                files[f"ViewComponents/{vc}ViewComponent.cs"], tn = codebehind.page_model(gen, ns, f"{vc}ViewComponent", rel, cb_path, "control", overrides.get(rel, {}), set())
+                notes += [f"{rel}: {n}" for n in tn]
+            else:
+                files[f"ViewComponents/{vc}ViewComponent.cs"] = _page_model_cs(gen, ns, f"{vc}ViewComponent", "ViewComponent", rel, cb_path, "control")
+            models[f"ViewComponents/{vc}ViewComponent.cs"] = rel
         else:
             cls = class_name(rel)
             route = "/" + rel
@@ -1123,7 +1137,13 @@ def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str) -> d
             else:
                 blocks.append(_wrap_form(gen, gen.render(m["tree"])))
             files[f"Pages/{folder + '/' if folder else ''}{cls}.cshtml"] = "\n".join(head) + "\n" + "\n".join(b.strip("\n") for b in blocks) + "\n"
-            files[f"Pages/{folder + '/' if folder else ''}{cls}.cshtml.cs"] = _page_model_cs(gen, ns, f"{cls}Model", "PageModel", rel, cb_path, "page")
+            model_file = f"Pages/{folder + '/' if folder else ''}{cls}.cshtml.cs"
+            if translate:
+                files[model_file], tn = codebehind.page_model(gen, ns, f"{cls}Model", rel, cb_path, "page", overrides.get(rel, {}), set())
+                notes += [f"{rel}: {n}" for n in tn]
+            else:
+                files[model_file] = _page_model_cs(gen, ns, f"{cls}Model", "PageModel", rel, cb_path, "page")
+            models[model_file] = rel
             if cls.lower() == "default":
                 routes_root.append(("/" + (folder + "/" if folder else "") + cls, folder))
             report.append({"page": rel, "razor": f"Pages/{folder + '/' if folder else ''}{cls}.cshtml", "route": route, "handlers": sorted(h or "(post)" for h in gen.handlers),
@@ -1136,16 +1156,20 @@ def generate(project_dir: Path, new_dir: Path, root_ns: str, assembly: str) -> d
                                                      "@inject IConfiguration Configuration", ""])
     if default_layout:
         files["Pages/_ViewStart.cshtml"] = f'@{{\n    Layout = "{default_layout}";\n}}\n'
+    if translate:
+        files[codebehind.HELPER_FILE] = codebehind.WEBFORMS_CS
+        files["Pages/_ViewImports.cshtml"] = files["Pages/_ViewImports.cshtml"].replace("@inject IConfiguration Configuration",
+                                                                                       "@using DevAtlas.Migration\n@inject IConfiguration Configuration")
     if not any(k.lower() == "pages/error.cshtml" for k in files):
         files["Pages/Error.cshtml"] = ('@page "/error"\n@{\n    ViewData["Title"] = "Error";\n}\n'
                                        "<h1>Error.</h1>\n<p>An error occurred while processing your request.</p>\n")
-    return {"files": files, "notes": notes, "pages": report, "todos": todos, "root_routes": routes_root,
+    return {"files": files, "notes": notes, "pages": report, "todos": todos, "root_routes": routes_root, "models": models, "gens": gens,
+            "uses_session": any(re.search(r"\bSession\s*[\[.]", g.cb) for g in gens.values()),
             "needs_dapper": any("using var connection = new SqlConnection" in v for v in files.values())}
 
 
-def add_razor_pages(base: Path, projects: list[dict]) -> tuple[list[str], list[str], list[dict]]:
-    """Runner step `razor_pages`: for each Web Forms project with a scaffolded src.net10 copy. Returns (changed, notes, pages)."""
-    changed, notes, report = [], [], []
+def web_forms_projects(base: Path, projects: list[dict]):
+    """(rel, old project dir, new dir, new csproj, root_ns, assembly, note) for each Web Forms project; note is set when it has no src.net10 copy."""
     for p in projects:
         rel = p["path"]
         old = base / rel
@@ -1155,38 +1179,76 @@ def add_razor_pages(base: Path, projects: list[dict]) -> tuple[list[str], list[s
         new_dir = base / net10.OUT_DIR / posixpath.dirname(rel)
         new_proj = new_dir / posixpath.basename(rel)
         if not new_proj.is_file():
-            notes.append(f"{rel}: no {net10.OUT_DIR} project yet; run the scaffold step first.")
+            yield rel, pdir, new_dir, new_proj, "", "", f"{rel}: no {net10.OUT_DIR} project yet; run the scaffold step first."
             continue
         info = net10.read_project(old.read_text(encoding="utf-8-sig"), [])
         root_ns = info["props"].get("RootNamespace") or posixpath.splitext(posixpath.basename(rel))[0]
-        assembly = info["props"].get("AssemblyName") or root_ns
-        out = generate(pdir, new_dir, root_ns, assembly)
-        prefix = f"{net10.OUT_DIR}/{posixpath.dirname(rel)}".rstrip("/")
-        for f, text in out["files"].items():
-            dest = new_dir / f
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if not dest.is_file() or dest.read_text(encoding="utf-8") != text:
-                dest.write_text(text, encoding="utf-8", newline="\n")
-                changed.append(f"{prefix}/{f}")
-        # Program.cs: Default pages also answer their folder's root URL
-        prog = new_dir / "Program.cs"
-        if prog.is_file() and out["root_routes"]:
-            t = prog.read_text(encoding="utf-8")
+        yield rel, pdir, new_dir, new_proj, root_ns, info["props"].get("AssemblyName") or root_ns, None
+
+
+def write_project(base: Path, rel: str, pdir: Path, new_dir: Path, new_proj: Path, root_ns: str, assembly: str,
+                  translate: bool = False, overrides: dict | None = None) -> tuple[list[str], dict]:
+    """Generate and write one project's pages (and the Program.cs / package changes). Returns (changed, generate() output)."""
+    changed = []
+    out = generate(pdir, new_dir, root_ns, assembly, translate, overrides)
+    prefix = f"{net10.OUT_DIR}/{posixpath.dirname(rel)}".rstrip("/")
+    for f, text in out["files"].items():
+        dest = new_dir / f
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.is_file() or dest.read_text(encoding="utf-8") != text:
+            dest.write_text(text, encoding="utf-8", newline="\n")
+            changed.append(f"{prefix}/{f}")
+    prog = new_dir / "Program.cs"
+    if prog.is_file():
+        t = prog.read_text(encoding="utf-8")
+        new = t
+        # Default pages also answer their folder's root URL
+        if out["root_routes"] and "AddPageRoute(" not in new:
             conv = "".join(f'\n    o.Conventions.AddPageRoute("{page}", "{folder}");' for page, folder in out["root_routes"])
-            new = t.replace("builder.Services.AddRazorPages();", f"builder.Services.AddRazorPages(o =>\n{{{conv}\n}});", 1)
-            if new != t:
-                prog.write_text(new, encoding="utf-8", newline="\n")
-                changed.append(f"{prefix}/Program.cs")
-        if out["needs_dapper"]:
-            t = new_proj.read_text(encoding="utf-8")
-            add = "".join(f'\n    <PackageReference Include="{n}" Version="{v}" />' for n, v in (DAPPER, SQLCLIENT, PKCS) if f'Include="{n}"' not in t)
-            if add:
-                if "<ItemGroup>" in t and "<PackageReference" in t:
-                    t = t.replace("<PackageReference", add.lstrip("\n").lstrip() + "\n    <PackageReference", 1)
-                else:
-                    t = t.replace("</Project>", f"  <ItemGroup>{add}\n  </ItemGroup>\n</Project>")
-                new_proj.write_text(t, encoding="utf-8", newline="\n")
-                changed.append(f"{prefix}/{posixpath.basename(rel)}")
+            new = new.replace("builder.Services.AddRazorPages();", f"builder.Services.AddRazorPages(o =>\n{{{conv}\n}});", 1)
+        if translate:
+            adds = []
+            if "DevAtlas.Migration.ApplicationState" not in new:
+                adds.append("builder.Services.AddSingleton<DevAtlas.Migration.ApplicationState>();")
+            if out["uses_session"] and "AddSession(" not in new:
+                adds += ["builder.Services.AddDistributedMemoryCache();", "builder.Services.AddSession();"]
+            if adds:
+                anchor = "var app = builder.Build();"
+                new = new.replace(anchor, "\n".join(adds) + "\n" + anchor, 1)
+            if out["uses_session"] and "UseSession()" not in new:
+                for anchor in ("app.UseAuthorization();", "app.UseRouting();", "app.MapRazorPages"):
+                    if anchor in new:
+                        i = new.index(anchor)
+                        if anchor == "app.MapRazorPages":
+                            new = new[:i] + "app.UseSession();\n" + new[i:]
+                        else:
+                            new = new.replace(anchor, anchor + "\napp.UseSession();", 1)
+                        break
+        if new != t:
+            prog.write_text(new, encoding="utf-8", newline="\n")
+            changed.append(f"{prefix}/Program.cs")
+    if out["needs_dapper"]:
+        t = new_proj.read_text(encoding="utf-8")
+        add = "".join(f'\n    <PackageReference Include="{n}" Version="{v}" />' for n, v in (DAPPER, SQLCLIENT, PKCS) if f'Include="{n}"' not in t)
+        if add:
+            if "<ItemGroup>" in t and "<PackageReference" in t:
+                t = t.replace("<PackageReference", add.lstrip("\n").lstrip() + "\n    <PackageReference", 1)
+            else:
+                t = t.replace("</Project>", f"  <ItemGroup>{add}\n  </ItemGroup>\n</Project>")
+            new_proj.write_text(t, encoding="utf-8", newline="\n")
+            changed.append(f"{prefix}/{posixpath.basename(rel)}")
+    return changed, out
+
+
+def add_razor_pages(base: Path, projects: list[dict]) -> tuple[list[str], list[str], list[dict]]:
+    """Runner step `razor_pages`: for each Web Forms project with a scaffolded src.net10 copy. Returns (changed, notes, pages)."""
+    changed, notes, report = [], [], []
+    for rel, pdir, new_dir, new_proj, root_ns, assembly, skip in web_forms_projects(base, projects):
+        if skip:
+            notes.append(skip)
+            continue
+        ch, out = write_project(base, rel, pdir, new_dir, new_proj, root_ns, assembly)
+        changed += ch
         notes.append(f"{rel}: {len(out['pages'])} Razor Page(s), {sum(1 for f in out['files'] if f.startswith('Pages/Shared/_'))} layout(s), "
                      f"{sum(1 for f in out['files'] if f.startswith('ViewComponents/'))} view component(s); {out['todos']} TODO(DevAtlas) marker(s) in the markup.")
         notes += [f"{rel}: {n}" for n in out["notes"]]
