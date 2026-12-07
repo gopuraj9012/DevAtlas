@@ -403,3 +403,10 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - `POST /api/migration/gateway/requests/{rid}/reject {note?}` (owner, or the requester to withdraw): status `rejected` or `cancelled`; audit `migration.gateway_reject`. Decided requests: 409.
 - `POST .../gateway/switch {target: old}` stays one-step (maintainer) and cancels pending requests for the route.
 - `GET .../gateway` rows add `history[]` (scores of the last 6 succeeded replays, oldest first) and `request` (pending or null); the view adds `pending[]` and `recent_decisions[]` (last 10).
+
+## Migration assistant (phase 5.1: Web Forms markup model)
+
+- `migration_assistant/webforms.py`: `parse_markup(text)` → `{directive, directive_attrs, registers[], imports[], tree[]}`; nodes `control {tag, prefix, name, id, attrs, line, children, html}`, `prop {name, attrs, children}` (property elements and templates), `text {text}`, `expr {kind: bind|out|encoded|expression|code, code}`. Server comments are dropped.
+- `page_model(path, text, prefixes)` → `{kind: page|control|master, title, master, code_behind, inherits, controls[{id, type, name, category, container, template, line}], events[{control, type, event, handler}], bindings[{kind, code, fields[{fn, field, format}], container, template}], data_sources[], validators[], fields[], placeholders[], contents[], user_controls[], third_party[], unmapped[{type, count}], code_blocks, tree}`. `CONTROL_MAP` gives each asp control a category and its Razor Pages target.
+- `read_site(project_dir)` resolves `master_path`, `master_chain` and user control paths; `notes` lists missing masters and content for placeholders the master lacks.
+- Code map views of kind webform/user_control/master_page carry `webforms` (the `summary`). Readiness adds finding `webforms-unmapped` (high).

@@ -120,6 +120,18 @@ PROJECT_KIND_RULES = [
 ]
 
 
+def _unmapped_controls(p: dict, f: dict) -> None:
+    """Phase 5.1: controls in Web Forms markup that the Razor Pages mapping does not cover (third-party suites, Login, Wizard...)."""
+    from migration_assistant import webforms
+    try:
+        m = webforms.page_model(f["path"], f["content"])
+    except Exception:
+        return
+    for c in m["controls"]:
+        if c["category"] in ("unknown", "unsupported", "third_party") and len(p["wf_unmapped"]) < 400:
+            p["wf_unmapped"].append({"file": f["path"], "line": c["line"], "text": f"{c['type']} ({c['id'] or 'no id'})"})
+
+
 def _framework(tfms: list[str]) -> tuple[str, str]:
     """('net48', 'framework') / ('net8.0', 'modern') / ('netstandard2.0', 'standard')."""
     if not tfms:
@@ -278,7 +290,7 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
             "name": posixpath.splitext(posixpath.basename(f["path"]))[0] if not name else name.group(1), "path": f["path"], "dir": d,
             "sdk_style": bool(sdk), "project_sdk": sdk.group(1) if sdk else None, "target_frameworks": tfms, "output_type": out.group(1) if out else None,
             "packages": packages, "references": refs, "usings": set(), "files": 0, "lines": 0, "webforms_pages": 0, "user_controls": 0,
-            "assumed_tfm": assumed_tfm, "dbml": [], "ajax_pages": [],
+            "assumed_tfm": assumed_tfm, "dbml": [], "ajax_pages": [], "wf_unmapped": [],
             "svc_files": 0, "wcf_contracts": 0, "mvc_controllers": 0, "api_controllers": 0, "bases_text": "", "hits": defaultdict(list),
             "controller_ev": [],
         }
@@ -318,11 +330,13 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
             p["webforms_pages"] += 1
             if re.search(r"<asp:(?:UpdatePanel|ScriptManager|UpdateProgress|Timer)\b", f["content"], re.I):
                 p["ajax_pages"].append({"file": f["path"], "line": None, "text": "UpdatePanel / ScriptManager"})
+            _unmapped_controls(p, f)
         elif low.endswith(".dbml"):
             tables = re.findall(r"<Table\s+Name=\"([^\"]+)\"", f["content"])
             p["dbml"].append({"file": f["path"], "line": None, "text": f"{len(tables)} tables: {', '.join(tables[:6])}"})
         elif low.endswith(".ascx"):
             p["user_controls"] += 1
+            _unmapped_controls(p, f)
         elif low.endswith(".svc"):
             p["svc_files"] += 1
     for t in types:
@@ -407,6 +421,10 @@ def build_readiness(types: list[dict], views: list[dict], files: list[dict]) -> 
             add("linq-to-sql", "Data access", "LINQ to SQL", "high", len(p["dbml"]), min(15, 2.0 * len(p["dbml"])), rules["linq-to-sql"][7], p["dbml"])
         elif p["dbml"]:
             next(f for f in findings if f["id"] == "linq-to-sql")["evidence"] = (p["dbml"] + next(f for f in findings if f["id"] == "linq-to-sql")["evidence"])[:10]
+        if p["wf_unmapped"]:
+            kinds = sorted({e["text"].split(" ")[0] for e in p["wf_unmapped"]})
+            add("webforms-unmapped", "System.Web", "Web Forms controls with no Razor Pages mapping", "high", len(p["wf_unmapped"]), min(15, 1.0 * len(p["wf_unmapped"])),
+                "The Razor Pages generator leaves a TODO for these (" + ", ".join(kinds[:8]) + "): pick a replacement component or write the markup by hand.", p["wf_unmapped"][:200])
         if p["ajax_pages"]:
             add("aspnet-ajax", "System.Web", "ASP.NET AJAX (UpdatePanel, ScriptManager)", "medium", len(p["ajax_pages"]), min(10, 0.5 * len(p["ajax_pages"])),
                 "Partial-page updates move to fetch/HTMX calls against Razor Pages handlers, or to Blazor components.", p["ajax_pages"])

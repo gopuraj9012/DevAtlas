@@ -570,6 +570,12 @@ def parse_view(path: str, text: str) -> dict:
         for m in SCRIPT_BLOCK_RX.finditer(text):
             _scan_js(m.group(1), v, m.start(1), full=text)
         v["links"] = v["links"][:MAX_LINKS_PER_VIEW]
+        if v["kind"] in ("webform", "user_control", "master_page"):
+            from migration_assistant import webforms   # phase 5.1 markup model (summary only is kept)
+            try:
+                v["webforms"] = webforms.summary(webforms.page_model(path, text))
+            except Exception:   # never fail an import on odd markup
+                v["webforms"] = None
         return v
     # Razor (.cshtml / .vbhtml / .razor)
     if base.lower() == "_viewstart.cshtml":

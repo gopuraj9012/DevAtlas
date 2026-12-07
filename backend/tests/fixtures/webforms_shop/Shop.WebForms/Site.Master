@@ -1,0 +1,26 @@
+<%@ Master Language="C#" AutoEventWireup="true" CodeBehind="Site.master.cs" Inherits="Shop.WebForms.SiteMaster" %>
+<%@ Register Src="~/Controls/Cart.ascx" TagPrefix="uc" TagName="Cart" %>
+<!DOCTYPE html>
+<html lang="en">
+<head runat="server">
+    <meta charset="utf-8" />
+    <title><%: Page.Title %> - Shop</title>
+    <link href="~/Content/site.css" rel="stylesheet" />
+    <asp:ContentPlaceHolder ID="HeadContent" runat="server"></asp:ContentPlaceHolder>
+</head>
+<body>
+    <form runat="server">
+        <header>
+            <a runat="server" href="~/">Shop</a>
+            <asp:HyperLink ID="lnkProducts" runat="server" NavigateUrl="~/Products.aspx">Products</asp:HyperLink>
+            <asp:LoginName ID="lnName" runat="server" />
+            <uc:Cart ID="cart" runat="server" />
+        </header>
+        <%-- page body --%>
+        <div class="body">
+            <asp:ContentPlaceHolder ID="MainContent" runat="server"></asp:ContentPlaceHolder>
+        </div>
+        <footer>&copy; <%= DateTime.Now.Year %> Shop</footer>
+    </form>
+</body>
+</html>

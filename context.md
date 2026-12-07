@@ -155,3 +155,6 @@ Imports build a deep code map with a tree-sitter C# parser (`backend/code_index.
 
 ## Migration assistant, phase 4.7: parity dashboard and two-person switching (2026-12-07)
 `api.py`: `gateway_requests` collection, `route_row`, `can_go_new` (green, path, not force_old; checked at request and at approval), `apply_switch` (audit with `requested_by`). Direct switch to new is 403; old is one step. `latest_parity` returns per-entry history. UI `ParityGateway.tsx` is now the dashboard (stat tiles, per-wave progress, sparkline trend, request/approve/reject/withdraw with notes, recent decisions). Tests in `test_migration_gateway.py` cover self-approval, withdraw, member reject, parity drop before approval, audit actors.
+
+## Migration assistant, phase 5.1: Web Forms markup model (2026-12-07)
+`migration_assistant/webforms.py` (parser, `CONTROL_MAP`, `page_model`, `summary`, `read_site`), used lazily by `code_index.parse_view` and `migration._unmapped_controls`. Test app `backend/tests/fixtures/webforms_shop` (master, three pages, a user control, GridView/Repeater/SqlDataSource, validators, ViewState/Session/Application, a Telerik control). No Web Forms app on this machine yet for a pilot; Raj was asked for one (or a public sample). Tests: `test_migration_webforms.py`.
