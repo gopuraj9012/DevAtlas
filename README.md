@@ -136,7 +136,7 @@ Imports now read classic ASP (`.asp`, `.inc`, `global.asa`). A site (a folder wi
 - **Database:** tables and procedures each page or include touches.
 - **.NET 10 readiness:** the site is scored as a project: pages to rebuild, in-house COM components, built-in COM (ADO, FileSystemObject), SQL injection, dynamic script, Session, error handling.
 
-### Migration assistant (phase 4 of 6)
+### Migration assistant (phases 0 to 6)
 
 **Migration assistant** in the sidebar (Insight) is where legacy codebases are planned onto **.NET 10**. Phase 0 delivers:
 
@@ -219,6 +219,13 @@ Signed in, open **Ask the codebase** in the sidebar (or **Ask about this code** 
 ## Importing a codebase
 
 Maintainers can open **Import codebase** and pick a folder, upload a `.zip`, or read from GitHub, Bitbucket Cloud or any https Git URL (GitLab, Azure DevOps, Bitbucket Server). Public repositories need nothing; for private ones set the matching token in `backend/.env` (see `.env.example`) and restart the API. The Git options need `git` installed on the machine running the API.
+
+## Running DevAtlas for a team
+
+- [Admin guide](docs/admin-guide.md): install, every `backend/.env` setting, roles, the AI switch, integration tokens and their scopes, large solutions (antivirus exclusions, Dev Drive), backups and troubleshooting.
+- [Security review](docs/security-review.md) of the migration runner and AI paths (phase 6.6): what was fixed, the controls in place and the risks that remain.
+
+Large solutions (phase 6.6): a 5,000-file, 52-project solution imports in about 15 seconds, its code map pages and plan generation answer in under a second, and scaffolding its .NET 10 projects takes about 13 seconds. The runner skips work items whose path leaves the solution folder, never follows symbolic links, and does not use an AI answer that brings in a risky API (processes, file deletion, network, native code and so on) the original code did not use; the run lists those as "AI answer not used".
 
 ## Tests and checks
 

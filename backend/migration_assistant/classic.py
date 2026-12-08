@@ -571,6 +571,8 @@ def translate_sites(base: Path, projects: list[dict], ai_cfg: dict | None = None
                                 "errors": [{k: e[k] for k in ("file", "line", "code", "message")} for e in leftover[:20]]})
     if usage.get("calls"):
         notes.append(f"AI ({usage.get('model')}): {usage['calls']} call(s), {usage.get('input_tokens', 0)} input and {usage.get('output_tokens', 0)} output tokens.")
+    for r in usage.get("rejected", [])[:10]:
+        notes.append(f"AI answer not used: {r}")
     for e in usage.get("errors", [])[:3]:
         notes.append(f"AI: {e}")
     return changed, notes, report
@@ -610,4 +612,11 @@ def _ai(cfg: dict, page: str, proc: vbs.Proc, key: str, unit: vbs.Unit, usage: d
     while i < len(code) and depth:
         depth += {"{": 1, "}": -1}.get(code[i], 0)
         i += 1
-    return code[m.end():i - 1].strip("\n") if depth == 0 else None
+    if depth:
+        return None
+    body = code[m.end():i - 1].strip("\n")
+    risk = ai_mod.introduced_risk(proc.vb, body)
+    if risk:
+        usage.setdefault("rejected", []).append(f"{page} {key}: the answer {risk}, which the original code did not; left for a person.")
+        return None
+    return body

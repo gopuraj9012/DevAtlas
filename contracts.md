@@ -472,3 +472,12 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 
 - Step `reports` (after `remoting`, in NET10_STEPS). `reporting.inventory_projects(base, projects)` → `(changed, notes, {reports: [{file, kind: "RDLC"|"RDL"|"Crystal", target: "ssrs"|"rvcore"|"razor", target_label, why, size: "S"|"M"|"L", datasets[], used_by["file:line"], unused, error}]})`; writes only `src.net10/REPORTS.md`; run results add `net10.reports`.
 - Helpers: `read_rdl(text)` (data_sources[{name, provider, connect (masked), shared}], datasets[{name, source, command_type, command, fields, query_parameters, object_type}], parameters, subreports, items, custom_code), `read_rpt(bytes)` (tables, fields, parameters, sql, subreports, groups, formulas: from the UTF-16 and ASCII text of the file), `find_usage(files)`, `recommend(report)`, `inventory(base, dirs)`, `report_md(reports)`.
+
+## Migration assistant (phase 6.6: hardening)
+
+- `runner.inside(base, rel) -> bool`: true only for a relative path that resolves under `base` (no absolute path, drive letter, UNC path or `..`). `apply_steps` drops work items whose `path` fails it and logs "Skipped work items whose path leaves the solution folder: …".
+- `net10.scaffold_project` skips symbolic links; `runner._copy_snapshot` ignores them. `net10.scaffold` runs projects on up to 8 threads; results keep the input order.
+- `remoting`: the `<Assembly>.Grpc` folder name is reduced to `[\w.-]` without leading dots.
+- `ai.RISKY` `[(what, regex)]` and `ai.introduced_risk(original, code) -> what | None`: a risky API in the answer that the original did not use. `codebehind._ai_try` and `classic._ai` return None for such answers and add `"<page> <method>: the answer <what>, which the original code did not; left for a person."` to `ai_usage.rejected[]`; the step's notes show up to 10 as `AI answer not used: …`.
+- Tests: `tests/test_hardening.py`, `tests/test_large_solution.py` (with `tests/synth.py`: `solution(projects, per_project)` → ingest files, `write(files, root)`).
+- Docs: `docs/admin-guide.md`, `docs/security-review.md`.

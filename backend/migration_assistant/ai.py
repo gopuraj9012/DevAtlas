@@ -79,6 +79,27 @@ def complete(cfg: dict, system: str, prompt: str, max_tokens: int = 6000) -> tup
     raise AIError(f"Unknown AI provider {provider}.")
 
 
+# APIs a translated page method has no reason to start using. AI output that brings one in (when the original code did not
+# use it) is not applied: the method stays a TODO for a person. A guard against prompt injection through the code being sent.
+RISKY = [
+    ("starts processes", r"\bProcess\s*\.\s*Start\b|\bProcessStartInfo\b|\bSystem\.Diagnostics\.Process\b|\bCreateObject\s*\(\s*\"WScript\.Shell"),
+    ("loads code at run time", r"\bAssembly\s*\.\s*(?:Load\w*|UnsafeLoadFrom)\b|\bAppDomain\b|\bSystem\.Reflection\.Emit\b|\bCSharpCodeProvider\b|\bCSharpScript\b"),
+    ("calls native code", r"\bDllImport\b|\bLibraryImport\b|\bextern\s+\w|\bMarshal\s*\.|\bunsafe\b"),
+    ("changes the registry or environment", r"\bRegistry\w*\s*\.|\bEnvironment\s*\.\s*(?:SetEnvironmentVariable|Exit|FailFast)\b"),
+    ("deletes files or folders", r"\b(?:File|Directory)\s*\.\s*Delete\b|\bDirectoryInfo\b[^;]*\.Delete\s*\("),
+    ("opens network connections", r"\bnew\s+(?:HttpClient|WebClient|TcpClient|UdpClient|Socket|SmtpClient)\b|\bWebRequest\s*\.\s*Create\b|\bDns\s*\.\s*\w"),
+    ("runs PowerShell or scripts", r"\bPowerShell\b|\bcmd(?:\.exe)?\b\s*/c"),
+]
+
+
+def introduced_risk(original: str, code: str) -> str | None:
+    """What risky API the AI's code uses that the original did not, or None."""
+    for what, rx in RISKY:
+        if re.search(rx, code) and not re.search(rx, original or "", re.I):
+            return what
+    return None
+
+
 def code_block(text: str) -> str:
     """The first fenced code block of a reply, or the reply itself."""
     m = re.search(r"```(?:[\w#+-]*)\n(.*?)```", text, re.S)

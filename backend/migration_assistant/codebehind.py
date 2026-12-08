@@ -755,7 +755,12 @@ def _ai_try(cfg: dict, gen, meth: dict, origin: str, errors: list[str] | None, u
     usage["model"] = u.get("model") or usage.get("model")
     usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("input_tokens") or 0)
     usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("output_tokens") or 0)
-    return ai_method_body(answer, meth["name"])
+    body = ai_method_body(answer, meth["name"])
+    risk = ai_mod.introduced_risk(meth["body"], body) if body else None
+    if risk:
+        usage.setdefault("rejected", []).append(f"{origin} {meth['name']}: the answer {risk}, which the original code did not; left for a person.")
+        return None
+    return body
 
 
 def translate_projects(base: Path, projects: list[dict], ai_cfg: dict | None = None, max_rounds: int = 6, max_ai: int = 40,
@@ -874,4 +879,6 @@ def translate_projects(base: Path, projects: list[dict], ai_cfg: dict | None = N
                      "AI-made methods are marked in the code.")
     for e in usage.get("errors", [])[:3]:
         notes.append(f"AI: {e}")
+    for r in usage.get("rejected", [])[:10]:
+        notes.append(f"AI answer not used: {r}")
     return changed, notes, report

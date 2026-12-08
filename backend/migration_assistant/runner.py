@@ -77,7 +77,7 @@ def git_top(path: Path) -> Path | None:
 
 def _copy_snapshot(src: Path, dest: Path) -> None:
     def ignore(d, names):
-        return [n for n in names if n.lower() in SNAPSHOT_SKIP or n.lower().endswith((".user", ".suo"))]
+        return [n for n in names if n.lower() in SNAPSHOT_SKIP or n.lower().endswith((".user", ".suo")) or os.path.islink(os.path.join(d, n))]   # links could point outside
     shutil.copytree(src, dest, ignore=ignore, symlinks=False)
 
 
@@ -133,6 +133,17 @@ def _files(root: Path) -> list[str]:
     return out
 
 
+def inside(base: Path, rel: str) -> bool:
+    """A relative path that stays under `base` (no absolute paths, drive letters or `..`, even through links)."""
+    if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel) or ".." in re.split(r"[\\/]", rel):
+        return False
+    try:
+        (base / rel).resolve().relative_to(base.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
 def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps: list[str], rules: list[str], analyzer: tuple | None,
                 state: dict | None = None) -> list[dict]:
     """projects: [{path (relative to the import root), kind, framework, family, library_ok}].
@@ -140,6 +151,10 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
     state = state if state is not None else {}
     results = []
     base = wt / prefix if prefix else wt
+    bad = [p["path"] for p in projects if not inside(base, p["path"])]
+    if bad:
+        _log(run_id, f"Skipped work items whose path leaves the solution folder: {', '.join(bad[:5])}")
+        projects = [p for p in projects if p["path"] not in bad]
     all_files = _files(base)
     for step in steps:
         notes, changed = [], []

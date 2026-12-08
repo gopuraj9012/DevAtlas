@@ -308,7 +308,7 @@ def document_projects(base: Path, projects: list[dict], builder=None) -> tuple[l
                 o["left_out"] = service_api.mappable(o, types)
         proj_text = (base / p["path"]).read_text(encoding="utf-8-sig", errors="replace") if (base / p["path"]).is_file() else ""
         asm = re.search(r"<AssemblyName>([^<]+)</AssemblyName>", proj_text)
-        name = (asm.group(1) if asm else posixpath.splitext(posixpath.basename(p["path"]))[0]) + ".Grpc"
+        name = re.sub(r"[^\w.-]", "_", (asm.group(1) if asm else posixpath.splitext(posixpath.basename(p["path"]))[0]).strip(".")) + ".Grpc"   # a folder name, never a path
         chans = [ch for ch in hosting["channels"] if ch["file"].startswith(d + "/") or d == ""]
         ports = sorted(chans, key=lambda ch: ({"tcp": 0, "http": 1}.get(ch["kind"], 2), ch["file"], ch["line"]))
         port = next((ch["port"] for ch in ports if ch["port"]), None)
