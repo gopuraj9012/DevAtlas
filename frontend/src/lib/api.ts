@@ -469,7 +469,7 @@ export interface RecordingSummary {
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "codebehind" | "classic_asp" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "codebehind" | "classic_asp" | "state_map" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -494,8 +494,14 @@ export interface MigrationRun {
     razor_pages?: { pages: RazorPageResult[]; notes: string[] } | null;
     codebehind?: CodeBehindResult | null;
     classic_asp?: ClassicAspResult | null;
+    state_map?: StateMapResult | null;
   } | null;
 }
+export interface StateMapRow {
+  app: string; scope: "ViewState" | "Session" | "Application" | "Cache" | "TempData"; key: string; target: string; review: boolean; why: string;
+  kinds: string[]; reads: string[]; writes: string[]; removes: string[]; at_start: boolean; pages: string[];
+}
+export interface StateMapResult { rows: StateMapRow[]; counts: Record<string, number>; review: number; notes: string[] }
 export interface ClassicAspResult {
   sites: { site: string; project: string; build_ok: boolean; todos: number; com: string[]; pages: { page: string; route: string; razor: string; todos: number; stubs: string[]; ai: string[] }[];
     errors: { file: string; line: number; code: string; message: string }[] }[];

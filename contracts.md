@@ -435,3 +435,9 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - Generated: `<Site>.csproj` (Dapper 2.1.66, SqlClient 6.1.6, Pkcs 10.0.15), `Program.cs` (Razor Pages with `AddPageRoute` for default pages, session, `AspApplication`, `IAspGlobal`, COM registrations through `ComObjects`), `Pages/<path>.cshtml(.cs)` (`<Name>Model : AspPageModel`, `OnGet`/`OnPost` run `Main`), `GlobalAsa.cs`, `Com/I<ProgId>.cs`, `DevAtlas.Migration/ClassicAsp.cs` (source in `migration_assistant/runtime/`), `appsettings.json` (`DevAtlas:Ado:ConnectionString`), `wwwroot/`.
 - Method markers: `// DevAtlas: <Main|Proc|Class.Proc> from <file> line N (rules|stub|AI (<model>))`. `AspPageModel` carries `[IgnoreAntiforgeryToken]` because the old forms have no token (TODO noted in the runtime).
 - The plan AI switch (5.3) also covers this step.
+
+## Migration assistant (phase 5.5: state mapping)
+
+- Run step `state_map` (after `classic_asp`). `state_map.map_projects(base, projects)` → `(changed, notes, {rows, counts, review})`; writes `src.net10/STATE-MAP.md`. Run results add `net10.state_map` (rows capped at 300, plus `notes`).
+- Row: `{app, scope: ViewState|Session|Application|Cache|TempData, key, target, review, why, kinds[], reads[], writes[], removes[] ("file:line"), at_start, pages[]}`. One row per (project folder, scope, key), and per page for ViewState. Session, Application and ViewState keys are case-insensitive; Cache keys are not.
+- `scan_text(rel, text)` → accesses `{scope, key, file, line, access: read|write|remove, kind, method}`. In VBScript `x = y` counts as a write only at the start of a statement; clearing a key (null, Nothing, "") in Application_Start/Session_Start sets it, elsewhere it removes it.
