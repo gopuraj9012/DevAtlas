@@ -14,5 +14,8 @@ namespace Calc.Web
 
         [OperationContract]
         Order GetOrder(int id);
+
+        [OperationContract]
+        System.Collections.Generic.Dictionary<string, int> Stats();
     }
 }

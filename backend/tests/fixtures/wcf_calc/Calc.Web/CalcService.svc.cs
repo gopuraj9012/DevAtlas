@@ -24,5 +24,10 @@ namespace Calc.Web
         {
             return new Order { Id = id, Customer = "Contoso", Total = 42.5m };
         }
+
+        public System.Collections.Generic.Dictionary<string, int> Stats()
+        {
+            return new System.Collections.Generic.Dictionary<string, int> { { "calls", 1 } };
+        }
     }
 }

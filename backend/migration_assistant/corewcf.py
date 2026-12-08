@@ -94,7 +94,7 @@ def read_service_model(config_text: str | None) -> dict:
             "endpoints": [{"address": e.get("address", ""), "binding": e.get("binding", ""), "binding_config": e.get("bindingConfiguration", ""),
                            "contract": e.get("contract", ""), "behavior": e.get("behaviorConfiguration", ""), "name": e.get("name", "")}
                           for e in _children(svc, "endpoint")]})
-    for kind in (_find(sm, "bindings") or []):
+    for kind in (list(_b) if (_b := _find(sm, "bindings")) is not None else []):
         for b in _children(kind, "binding"):
             sec = _find(b, "security")
             quotas = _find(b, "readerQuotas")
@@ -480,6 +480,10 @@ def convert_project(base: Path, project_rel: str, converted: set[str]) -> dict:
         if name in ("assemblyinfo.cs", "global.asax.cs") or re.search(r"\bnew\s+(?:System\.ServiceModel\.)?(?:Web)?ServiceHost\s*\(", text):
             dropped.append(f)
             continue
+        if f.lower().endswith(".asmx.cs"):
+            from .service_api import rewrite_asmx
+            text = rewrite_asmx(text)
+            notes.append(f"{f}: ASMX service kept as a plain class (System.Web.Services removed); the REST and gRPC steps give it endpoints.")
         new, fnotes = rewrite_source(text)
         rewritten += new != text
         notes += [f"{f}: {n}" for n in fnotes]

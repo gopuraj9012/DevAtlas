@@ -13,6 +13,8 @@
     <Reference Include="System.ServiceModel" />
     <Reference Include="System.ServiceModel.Web" />
     <Reference Include="System.Web" />
+    <Reference Include="System.Web.Services" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="CalcService.svc.cs">
@@ -21,6 +23,9 @@
     <Compile Include="Contracts\ICalcService.cs" />
     <Compile Include="Contracts\IStatus.cs" />
     <Compile Include="Contracts\Order.cs" />
+    <Compile Include="LegacyRates.asmx.cs">
+      <DependentUpon>LegacyRates.asmx</DependentUpon>
+    </Compile>
     <Compile Include="Services\StatusService.svc.cs">
       <DependentUpon>StatusService.svc</DependentUpon>
     </Compile>
@@ -29,6 +34,7 @@
   <ItemGroup>
     <Content Include="CalcService.svc" />
     <Content Include="Services\StatusService.svc" />
+    <Content Include="LegacyRates.asmx" />
     <Content Include="Web.config" />
   </ItemGroup>
 </Project>

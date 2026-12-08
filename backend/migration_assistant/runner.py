@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import adapters, characterize, classic, codebehind, convert, corewcf, gateway, net10, razor, recorder, state_map, workspace
+from . import adapters, characterize, classic, codebehind, convert, corewcf, service_api, gateway, net10, razor, recorder, state_map, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "codebehind", "classic_asp", "corewcf", "state_map", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
-NET10_STEPS = {"scaffold", "razor_pages", "codebehind", "classic_asp", "corewcf", "state_map", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "codebehind", "classic_asp", "corewcf", "rest_api", "grpc_api", "state_map", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
+NET10_STEPS = {"scaffold", "razor_pages", "codebehind", "classic_asp", "corewcf", "rest_api", "grpc_api", "state_map", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -289,6 +289,13 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
             made = [s["new_project"] for s in rep["services"]]
             if made:
                 state["net10_targets"] = list(dict.fromkeys((state.get("net10_targets") or []) + made))
+        elif step in ("rest_api", "grpc_api"):
+            kind = "rest" if step == "rest_api" else "grpc"
+            _log(run_id, f"Adding {'REST' if kind == 'rest' else 'gRPC'} for WCF and ASMX services")
+            ch, nt, rep = service_api.add_apis(base, projects, kind)
+            changed += ch
+            notes += nt or ["No WCF or ASMX service among the chosen work items."]
+            state[step] = {**rep, "notes": nt[:40]}
         elif step == "state_map":
             ch, nt, rep = state_map.map_projects(base, projects)
             changed += ch
