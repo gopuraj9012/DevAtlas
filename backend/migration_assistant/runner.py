@@ -20,12 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import adapters, characterize, codebehind, convert, gateway, net10, razor, recorder, workspace
+from . import adapters, characterize, classic, codebehind, convert, gateway, net10, razor, recorder, workspace
 
 GIT_ID = ["-c", "user.name=DevAtlas Migration Assistant", "-c", "user.email=migration@devatlas.local", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 SNAPSHOT_SKIP = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresults"}
-STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "codebehind", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
-NET10_STEPS = {"scaffold", "razor_pages", "codebehind", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
+STEPS = ["sdk_style", "retarget", "multitarget", "code_fixes", "scaffold", "razor_pages", "codebehind", "classic_asp", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"]
+NET10_STEPS = {"scaffold", "razor_pages", "codebehind", "classic_asp", "rewrite", "recorder", "adapters", "characterize", "gateway", "build_fix"}
 CONVERT_RULES = "mvc,webapi,config,httpcontext"
 MAX_FIX_ROUNDS = 3
 FIX_RULES = ["httpcontext", "appsettings", "binaryformatter"]
@@ -146,6 +146,8 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
         _log(run_id, f"== {step}")
         if step in ("sdk_style", "retarget", "multitarget"):
             for p in projects:
+                if p.get("kind") == "Classic ASP site":
+                    continue
                 csproj = base / p["path"]
                 if not csproj.is_file():
                     notes.append(f"{p['path']}: not found in the branch")
@@ -268,6 +270,16 @@ def apply_steps(run_id: str, wt: Path, prefix: str, projects: list[dict], steps:
             changed += ch
             notes += nt or ["No Web Forms project with a src.net10 copy: run the scaffold step first, on a Web Forms project."]
             state["codebehind"] = {**rep, "notes": nt[:60], "ai": bool(state.get("ai"))}
+        elif step == "classic_asp":
+            _log(run_id, "Translating classic ASP" + (" (AI on for this codebase)" if state.get("ai") else " (rules only)"))
+            ch, nt, rep = classic.translate_sites(base, projects, state.get("ai"))
+            changed += ch
+            notes += nt or ["No classic ASP site among the chosen work items."]
+            state["classic_asp"] = {**rep, "notes": nt[:60], "ai": bool(state.get("ai"))}
+            made = [s["project"] for s in rep["sites"]]
+            if made:
+                known = state.get("net10_targets") or []
+                state["net10_targets"] = list(dict.fromkeys(known + made))
         elif step == "adapters":
             ch, nt = adapters.add_adapters(base, projects)
             changed += ch

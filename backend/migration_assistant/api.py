@@ -404,7 +404,7 @@ def build_router(ctx: Context) -> APIRouter:
         meta = await db.code_meta.find_one({"codebase": p["codebase"]}, {"migration.projects": 1})
         ready = {x["path"]: x for x in ((meta or {}).get("migration") or {}).get("projects", [])}
         projects = [{"path": s["path"], "kind": s["kind"], "library_ok": s["kind"] == "Class library" and not ready.get(s["path"], {}).get("categories")}
-                    for s in strategies if s["path"] in paths and s["path"].lower().endswith(("proj"))]
+                    for s in strategies if s["path"] in paths and (s["path"].lower().endswith(("proj")) or s["kind"] == "Classic ASP site")]
         if not projects:
             raise HTTPException(400, "None of the chosen work items belong to a .NET project.")
         sln = next((f for f in sorted(os.listdir(src)) if f.lower().endswith((".sln", ".slnx"))), None)
@@ -446,7 +446,7 @@ def build_router(ctx: Context) -> APIRouter:
             analyzer = None
 
         ai_cfg = None
-        if "codebehind" in body.steps and p.get("ai_enabled"):   # 5.3: only when an owner switched it on AND it is on in Admin settings
+        if {"codebehind", "classic_asp"} & set(body.steps) and p.get("ai_enabled"):   # 5.3: only when an owner switched it on AND it is on in Admin settings
             s = await ctx.get_settings()
             if ai_ready(s):
                 ai_cfg = {"provider": s.get("ai_provider") or "anthropic", "model": s.get("ai_model") or None, "ollama_url": s.get("ollama_url")}
@@ -463,7 +463,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages", "codebehind")} | {"gateway": state.get("gateway_out")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages", "codebehind", "classic_asp")} | {"gateway": state.get("gateway_out")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):

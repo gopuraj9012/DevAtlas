@@ -1,0 +1,13 @@
+<script language="VBScript" runat="server">
+Sub Application_OnStart
+    Application("Visits") = 0
+    Application("SiteName") = "Corner Shop"
+End Sub
+
+Sub Session_OnStart
+    Session("Cart") = ""
+    Application.Lock
+    Application("Visits") = Application("Visits") + 1
+    Application.Unlock
+End Sub
+</script>

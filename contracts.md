@@ -427,3 +427,11 @@ All under `/api/migration`, signed in. Writes need a maintainer or owner and are
 - `PUT /api/migration/plans/{id}/ai {enabled}`: owner only (403 otherwise), audited as `migration.plan_ai`. Plans return `ai_enabled`, `ai_enabled_by`; `GET /plans/{id}` and the PUT also return `ai_ready` (Admin AI on and the provider configured). A run passes AI to the step only when all three hold.
 - `migration_assistant/ai.py`: `mask(code)`, `available(provider)`, `complete(cfg, system, prompt)` (anthropic SDK, Gemini REST, Ollama), `code_block(text)`.
 - Test helper `tests/webapp.py`: `serve(csproj)` (runs the app on a free localhost port, yields an httpx client) and `form_fields(html)`.
+
+## Migration assistant (phase 5.4: classic ASP translation)
+
+- Run step `classic_asp` (after `codebehind`). Runs now include work items whose kind is `Classic ASP site` (path is the site folder); the .csproj steps skip them. `classic.translate_sites(base, projects, ai_cfg=None, builder=build)` → `(changed, notes, {sites: [{site, project, build_ok, todos, com[], pages[{page, route, razor, todos, stubs[], ai[]}], errors[]}], ai_usage})`; run results add `net10.classic_asp` (same plus `notes`, `ai`) and the new project joins `net10_targets`.
+- `vbscript.py`: `statements(code, line)`, `structure(items)` (hoists Function/Sub/Class), `Translator(scope, drop, ids).run(body)` → C# lines with the statement id of each; `TranslateError` turns a statement into a TODO. `classic.read_items(rel, files)` inlines includes (`file=` relative to the page, `virtual=` to the site root).
+- Generated: `<Site>.csproj` (Dapper 2.1.66, SqlClient 6.1.6, Pkcs 10.0.15), `Program.cs` (Razor Pages with `AddPageRoute` for default pages, session, `AspApplication`, `IAspGlobal`, COM registrations through `ComObjects`), `Pages/<path>.cshtml(.cs)` (`<Name>Model : AspPageModel`, `OnGet`/`OnPost` run `Main`), `GlobalAsa.cs`, `Com/I<ProgId>.cs`, `DevAtlas.Migration/ClassicAsp.cs` (source in `migration_assistant/runtime/`), `appsettings.json` (`DevAtlas:Ado:ConnectionString`), `wwwroot/`.
+- Method markers: `// DevAtlas: <Main|Proc|Class.Proc> from <file> line N (rules|stub|AI (<model>))`. `AspPageModel` carries `[IgnoreAntiforgeryToken]` because the old forms have no token (TODO noted in the runtime).
+- The plan AI switch (5.3) also covers this step.
