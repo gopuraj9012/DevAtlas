@@ -32,7 +32,7 @@ SKIP_DIRS = {"bin", "obj", "packages", ".vs", ".git", "node_modules", "testresul
 STATIC_DIRS = ("content", "scripts", "fonts", "images", "img", "css", "js", "lib", "assets")
 STATIC_EXT = {".css", ".js", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".webp", ".json", ".txt", ".pdf"}
 APP_START_DROP = {"routeconfig.cs", "bundleconfig.cs", "filterconfig.cs", "webapiconfig.cs"}   # their content moves into Program.cs
-UNSUPPORTED_KINDS = {"Classic ASP site": "the classic ASP step", "WCF service": "phase 6"}
+UNSUPPORTED_KINDS = {"Classic ASP site": "the classic ASP step", "WCF service": "the CoreWCF step"}
 CODE_BEHIND_EXT = (".aspx.cs", ".ascx.cs", ".master.cs", ".designer.cs", ".ashx.cs", ".asmx.cs", ".aspx.vb", ".ascx.vb", ".master.vb")
 
 # 3.8 package map: id (lower) -> (new id, version) to keep or swap, None to drop, with the reason

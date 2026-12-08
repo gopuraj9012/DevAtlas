@@ -1,0 +1,1 @@
+<%@ ServiceHost Language="C#" Service="Calc.Web.Services.StatusService" CodeBehind="StatusService.svc.cs" %>

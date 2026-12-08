@@ -19,11 +19,11 @@ def free_port() -> int:
 
 
 @contextlib.contextmanager
-def serve(project: Path, timeout: int = 60):
+def serve(project: Path, timeout: int = 60, env: dict | None = None):
     """Yields an httpx.Client with base_url set, once the app answers; stops the app afterwards."""
     port = free_port()
     url = f"http://127.0.0.1:{port}"
-    env = {**os.environ, "ASPNETCORE_ENVIRONMENT": "Development", "DOTNET_NOLOGO": "1"}
+    env = {**os.environ, "ASPNETCORE_ENVIRONMENT": "Development", "DOTNET_NOLOGO": "1", **(env or {})}
     proc = subprocess.Popen(["dotnet", "run", "--no-build", "--project", str(project), "--urls", url], cwd=str(project.parent), env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     try:
