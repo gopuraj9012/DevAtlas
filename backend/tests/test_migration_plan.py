@@ -157,6 +157,40 @@ def test_github_export(client, maintainer, plan_ctx, monkeypatch, db):
     assert r2["created"] == 1 and db.migration_items.count_documents({"issue_url": {"$ne": None}}) == 3     # already-exported items are skipped
 
 
+def test_jira_and_boards_export(client, maintainer, member, plan_ctx, monkeypatch, db):
+    """6.5: the same export, to Jira and Azure Boards; items already exported anywhere are skipped."""
+    pid = plan_ctx["plan"]["id"]
+    for k in ("JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_TOKEN", "AZURE_DEVOPS_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    assert client.post(f"/api/migration/plans/{pid}/export/jira", json={"project_key": "SHOP"}, **{H: member[H]}).status_code == 403
+    assert client.post(f"/api/migration/plans/{pid}/export/jira", json={"project_key": "SHOP"}, **{H: maintainer[H]}).status_code == 503
+    assert client.get("/api/migration/integrations", **{H: member[H]}).json()["jira"] is False
+    monkeypatch.setenv("JIRA_URL", "https://contoso.atlassian.net")
+    monkeypatch.setenv("JIRA_TOKEN", "pat")
+    assert client.get("/api/migration/integrations", **{H: member[H]}).json()["jira"] is True
+    before = db.migration_items.count_documents({"issue_url": {"$ne": None}})
+    real_jira, real_boards = ma_api.integrations.create_jira_issues, ma_api.integrations.create_boards_items
+
+    async def jira(key, itype, plan, items, labels, client=None):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(201, json={"key": "SHOP-7"}))) as c:
+            return await real_jira(key, itype, plan, items, labels, client=c)
+
+    async def boards(org, project, wit, plan, items, tags, area, iteration, client=None):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"id": 3, "_links": {"html": {"href": "https://dev.azure.com/c/p/_workitems/edit/3"}}}))) as c:
+            return await real_boards(org, project, wit, plan, items, tags, area, iteration, client=c)
+
+    monkeypatch.setattr(ma_api.integrations, "create_jira_issues", jira)
+    monkeypatch.setattr(ma_api.integrations, "create_boards_items", boards)
+    r = client.post(f"/api/migration/plans/{pid}/export/jira", json={"project_key": "SHOP", "limit": 1}, **{H: maintainer[H]})
+    assert r.status_code == 200 and r.json()["issues"] == ["https://contoso.atlassian.net/browse/SHOP-7"]
+    assert client.post(f"/api/migration/plans/{pid}/export/azure-boards", json={"organization": "c", "project": "p", "limit": 1}, **{H: maintainer[H]}).status_code == 503
+    monkeypatch.setenv("AZURE_DEVOPS_TOKEN", "pat")
+    r = client.post(f"/api/migration/plans/{pid}/export/azure-boards", json={"organization": "c", "project": "p", "limit": 1}, **{H: maintainer[H]})
+    assert r.status_code == 200 and r.json()["created"] == 1
+    assert db.migration_items.count_documents({"issue_url": {"$ne": None}}) == before + 2
+    assert db.audit.find_one({"action": "migration.export_azure_boards"})["detail"]["project"] == "p"
+
+
 def test_csv_and_issue_body_units():
     plan = {"name": "Shop to .NET 10", "target_framework": "net10.0"}
     item = {"wave": 1, "kind": "entry_point", "title": "Orders.Create", "project": "Web/Web.csproj", "strategy": "in_place", "recipe": "mvc", "estimate_days": 0.5,

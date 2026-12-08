@@ -214,6 +214,12 @@ function ItemDialog({ item, canEdit, onClose }: { item: MigrationItem | null; ca
   );
 }
 
+const TRACKERS = {
+  github: { label: "GitHub issues", items: "issues", env: "GITHUB_TOKEN (Issues: write)", flag: "github" },
+  jira: { label: "Jira", items: "Jira issues", env: "JIRA_URL and JIRA_EMAIL + JIRA_API_TOKEN (Cloud) or JIRA_TOKEN (Data Center)", flag: "jira" },
+  "azure-boards": { label: "Azure Boards", items: "work items", env: "AZURE_DEVOPS_TOKEN (Work Items: read & write)", flag: "azure_devops" },
+} as const;
+
 function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: string | null; onPick: (id: string) => void }) {
   const qc = useQueryClient();
   const plans = useQuery({ queryKey: ["migration", "plans"], queryFn: () => api<MigrationPlan[]>("/migration/plans") });
@@ -224,7 +230,14 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
   const [open, setOpen] = useState<MigrationItem | null>(null);
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [gh, setGh] = useState(false);
+  const [tracker, setTracker] = useState<"github" | "jira" | "azure-boards">("github");
   const [repo, setRepo] = useState("");
+  const [jiraKey, setJiraKey] = useState("");
+  const [jiraType, setJiraType] = useState("Task");
+  const [azOrg, setAzOrg] = useState("");
+  const [azProject, setAzProject] = useState("");
+  const [azType, setAzType] = useState("Task");
+  const integrations = useQuery({ queryKey: ["migration", "integrations"], queryFn: () => api<{ github: boolean; jira: boolean; azure_devops: boolean }>("/migration/integrations"), enabled: gh });
   const [waveFilter, setWaveFilter] = useState("");
   const [title, setTitle] = useState("");
   const [wave, setWave] = useState(1);
@@ -246,8 +259,10 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update the item"),
   });
   const exportGh = useMutation({
-    mutationFn: () => api<{ created: number; skipped: number; error: string | null }>(`/migration/plans/${id}/export/github`, { body: { repo: repo.trim() } }),
-    onSuccess: (r) => { setGh(false); invalidate(); if (r.error) toast.error(`${r.created} issues created, then: ${r.error}`); else toast.success(`${r.created} GitHub issues created`); },
+    mutationFn: () => api<{ created: number; skipped: number; error: string | null }>(`/migration/plans/${id}/export/${tracker}`, {
+      body: tracker === "github" ? { repo: repo.trim() } : tracker === "jira" ? { project_key: jiraKey.trim(), issue_type: jiraType.trim() }
+        : { organization: azOrg.trim(), project: azProject.trim(), work_item_type: azType.trim() } }),
+    onSuccess: (r) => { setGh(false); invalidate(); const what = TRACKERS[tracker].items; if (r.error) toast.error(`${r.created} ${what} created, then: ${r.error}`); else toast.success(`${r.created} ${what} created`); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Export failed"),
   });
   const add = useMutation({
@@ -255,6 +270,8 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
     onSuccess: () => { setTitle(""); setDays(""); invalidate(); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not add the item"),
   });
+  const exportReady = tracker === "github" ? /^[\w.-]+\/[\w.-]+$/.test(repo.trim()) : tracker === "jira" ? /^[A-Z][A-Z0-9_]*$/.test(jiraKey.trim()) && !!jiraType.trim()
+    : !!azOrg.trim() && !!azProject.trim() && !!azType.trim();
   if (plans.isLoading) return <ListSkeleton rows={3} />;
   if (!id) return <EmptyPanel icon={ClipboardList} title="No plan selected" text="Create a plan from the Portfolio tab first." />;
   if (plan.isError) return <ErrorBanner error={plan.error} onRetry={() => plan.refetch()} />;
@@ -278,7 +295,7 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
           {p?.generated_at && <>
             <Button variant="secondary" onClick={pdf}><Download /> Plan PDF</Button>
             <Button variant="secondary" onClick={csv}><Download /> CSV</Button>
-            {canEdit && <Button variant="secondary" onClick={() => setGh(true)}><FolderGit2 /> GitHub issues</Button>}
+            {canEdit && <Button variant="secondary" onClick={() => setGh(true)}><FolderGit2 /> Export backlog</Button>}
           </>}
         </div>
       </div>
@@ -378,11 +395,22 @@ function PlanView({ canEdit, planId, onPick }: { canEdit: boolean; planId: strin
         </DialogContent>
       </Dialog>
       <Dialog open={gh} onOpenChange={setGh}>
-        <DialogContent title="Create GitHub issues" description="One issue per work item that has no issue yet, labelled migration and dotnet-10. Needs GITHUB_TOKEN in backend/.env with permission to create issues in the repository.">
+        <DialogContent title="Export the backlog" description="One issue or work item per plan item that has none yet, labelled migration and dotnet-10. Items already exported to any tracker are skipped.">
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); exportGh.mutate(); }}>
-            <div><Label htmlFor="gh-repo">Repository</Label><Input id="gh-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name" className="font-mono" /></div>
-            <p className="text-[12px] text-muted-foreground">Up to 100 items per run, in wave order. This creates real issues in that repository.</p>
-            <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setGh(false)}>Cancel</Button><Button type="submit" disabled={!/^[\w.-]+\/[\w.-]+$/.test(repo.trim())} loading={exportGh.isPending}><FolderGit2 /> Create issues</Button></div>
+            <div><Label htmlFor="tr-pick">Tracker</Label>
+              <Select id="tr-pick" value={tracker} onChange={(e) => setTracker(e.target.value as typeof tracker)} className="h-9">
+                {(Object.keys(TRACKERS) as (keyof typeof TRACKERS)[]).map((k) => <option key={k} value={k}>{TRACKERS[k].label}{integrations.data && !integrations.data[TRACKERS[k].flag] ? " (not set up)" : ""}</option>)}
+              </Select></div>
+            {tracker === "github" && <div><Label htmlFor="gh-repo">Repository</Label><Input id="gh-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name" className="font-mono" /></div>}
+            {tracker === "jira" && <div className="grid grid-cols-2 gap-2">
+              <div><Label htmlFor="jr-key">Project key</Label><Input id="jr-key" value={jiraKey} onChange={(e) => setJiraKey(e.target.value.toUpperCase())} placeholder="SHOP" className="font-mono" /></div>
+              <div><Label htmlFor="jr-type">Issue type</Label><Input id="jr-type" value={jiraType} onChange={(e) => setJiraType(e.target.value)} /></div></div>}
+            {tracker === "azure-boards" && <div className="grid grid-cols-3 gap-2">
+              <div><Label htmlFor="az-org">Organization</Label><Input id="az-org" value={azOrg} onChange={(e) => setAzOrg(e.target.value)} placeholder="contoso" /></div>
+              <div><Label htmlFor="az-proj">Project</Label><Input id="az-proj" value={azProject} onChange={(e) => setAzProject(e.target.value)} /></div>
+              <div><Label htmlFor="az-type">Work item type</Label><Input id="az-type" value={azType} onChange={(e) => setAzType(e.target.value)} /></div></div>}
+            <p className="text-[12px] text-muted-foreground">Needs {TRACKERS[tracker].env} in backend/.env. Up to 100 items per run, in wave order. This creates real items in that tracker.</p>
+            <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setGh(false)}>Cancel</Button><Button type="submit" disabled={!exportReady} loading={exportGh.isPending}><FolderGit2 /> Create {TRACKERS[tracker].items}</Button></div>
           </form>
         </DialogContent>
       </Dialog>

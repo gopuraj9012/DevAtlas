@@ -205,7 +205,7 @@ function RunDetail({ runId, canEdit, onClose }: { runId: string; canEdit: boolea
           </div>
         )}
         <Dialog open={confirm === "pr"} onOpenChange={(o) => !o && setConfirm(null)}>
-          <DialogContent title="Open a draft pull request?" description={`This pushes ${r?.branch} to the repository's GitHub origin and opens a draft pull request against its default branch. Linked work items move to In review. Needs GITHUB_TOKEN in backend/.env.`}>
+          <DialogContent title="Open a draft pull request?" description={`This pushes ${r?.branch} to the repository's origin (GitHub, Azure DevOps or Bitbucket) and opens a draft pull request against its default branch. Linked work items move to In review. Needs that host's token in backend/.env (GITHUB_TOKEN, AZURE_DEVOPS_TOKEN or BITBUCKET_TOKEN).`}>
             <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button><Button onClick={() => pr.mutate()} loading={pr.isPending}><GitPullRequest /> Push and open</Button></div>
           </DialogContent>
         </Dialog>

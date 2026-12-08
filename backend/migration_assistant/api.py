@@ -24,9 +24,14 @@ from pathlib import Path
 import httpx
 
 from . import ai as ai_mod
-from . import characterize, gateway, parity, planner, recorder, runner, screens, workspace
+from . import characterize, gateway, integrations, parity, planner, recorder, runner, screens, workspace
 from .export import ExportError, create_github_issues, to_csv
-from .models import COLLECTIONS, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanAIIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
+from .models import COLLECTIONS, BoardsExportIn, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, JiraExportIn, ItemUpdate, ParitySettingsIn, PlanAIIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
+
+
+async def open_pr(remote, head, base, title, body):
+    """The pull request call, a seam for tests."""
+    return await integrations.open_pull_request(remote, head, base, title, body)
 
 
 @dataclass
@@ -283,8 +288,8 @@ def build_router(ctx: Context) -> APIRouter:
         name = "".join(c if c.isalnum() else "-" for c in p["codebase"]).strip("-") or "plan"
         return Response(to_csv(p, items), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}-migration-backlog.csv"'})
 
-    @router.post("/plans/{plan_id}/export/github")
-    async def export_github(plan_id: str, body: GithubExportIn, user: dict = Depends(ctx.require_maintainer)):
+    async def _export(plan_id: str, body, user: dict, action: str, target: dict, create):
+        """Shared by the GitHub, Jira and Azure Boards exports: items without an issue yet, in wave order; links are stored so a second export skips them."""
         await enabled()
         p = await load_plan(plan_id)
         db = ctx.get_db()
@@ -297,13 +302,38 @@ def build_router(ctx: Context) -> APIRouter:
         if not items:
             return {"created": 0, "skipped": 0, "issues": [], "error": None}
         try:
-            created, err = await create_github_issues(body.repo, p, items, body.labels)
+            created, err = await create(p, items)
         except ExportError as e:
             raise HTTPException(e.status, e.detail)
         for item, url in created:
             await db.migration_items.update_one({"_id": item["_id"]}, {"$set": {"issue_url": url, "updated_at": ctx.now(), "updated_by": user["name"]}})
-        await ctx.audit(user, "migration.export_github", p["name"], {"repo": body.repo, "created": len(created), "error": err.detail if err else None})
+        await ctx.audit(user, action, p["name"], {**target, "created": len(created), "error": err.detail if err else None})
         return {"created": len(created), "skipped": len(items) - len(created), "issues": [u for _, u in created][:50], "error": err.detail if err else None}
+
+    @router.post("/plans/{plan_id}/export/github")
+    async def export_github(plan_id: str, body: GithubExportIn, user: dict = Depends(ctx.require_maintainer)):
+        return await _export(plan_id, body, user, "migration.export_github", {"repo": body.repo},
+                             lambda p, items: create_github_issues(body.repo, p, items, body.labels))
+
+    @router.post("/plans/{plan_id}/export/jira")
+    async def export_jira(plan_id: str, body: JiraExportIn, user: dict = Depends(ctx.require_maintainer)):
+        return await _export(plan_id, body, user, "migration.export_jira", {"project": body.project_key},
+                             lambda p, items: integrations.create_jira_issues(body.project_key, body.issue_type, p, items, body.labels))
+
+    @router.post("/plans/{plan_id}/export/azure-boards")
+    async def export_boards(plan_id: str, body: BoardsExportIn, user: dict = Depends(ctx.require_maintainer)):
+        return await _export(plan_id, body, user, "migration.export_azure_boards", {"organization": body.organization, "project": body.project},
+                             lambda p, items: integrations.create_boards_items(body.organization, body.project, body.work_item_type, p, items, body.tags,
+                                                                               body.area_path, body.iteration_path))
+
+    @router.get("/integrations")
+    async def integrations_status():
+        """Which trackers and code hosts have their settings in backend/.env (names only, never values)."""
+        await enabled()
+        env = os.environ.get
+        return {"github": bool(env("GITHUB_TOKEN")), "azure_devops": bool(env("AZURE_DEVOPS_TOKEN")), "bitbucket": bool(env("BITBUCKET_TOKEN") or (env("BITBUCKET_USERNAME") and env("BITBUCKET_APP_PASSWORD"))),
+                "bitbucket_server": bool(env("BITBUCKET_TOKEN") and env("BITBUCKET_SERVER_URL")),
+                "jira": bool(env("JIRA_URL") and ((env("JIRA_EMAIL") and env("JIRA_API_TOKEN")) or env("JIRA_TOKEN")))}
 
     @router.get("/plans/{plan_id}/plan.pdf")
     async def plan_pdf(plan_id: str):
@@ -564,12 +594,13 @@ def build_router(ctx: Context) -> APIRouter:
         info = r.get("workspace") or {}
         if info.get("mode") != "worktree":
             raise HTTPException(409, "This solution is not in git, so there is nothing to push. Download the patch instead.")
-        gh = await asyncio.to_thread(runner.remote_github, info["repo"])
-        if not gh:
-            raise HTTPException(409, "The repository's origin is not on GitHub. Push the branch yourself, or download the patch.")
-        token = os.environ.get("GITHUB_TOKEN")
-        if not token:
-            raise HTTPException(503, "Set GITHUB_TOKEN in backend/.env (Contents: write and Pull requests: write) and restart the API.")
+        remote = integrations.parse_remote(await asyncio.to_thread(runner.remote_url, info["repo"]))
+        if not remote:
+            raise HTTPException(409, "The repository's origin is not on GitHub, Azure DevOps or Bitbucket. Push the branch yourself, or download the patch.")
+        try:
+            integrations.pr_request(remote, r["branch"], "main", "", "")     # checks the token before anything is pushed
+        except ExportError as e:
+            raise HTTPException(e.status, e.detail)
         p = await ctx.get_db().migration_plans.find_one({"_id": r["plan_id"]})
         try:
             await asyncio.to_thread(runner._git, run_id, ["push", "-u", "origin", r["branch"]], Path(info["worktree"]))
@@ -580,18 +611,15 @@ def build_router(ctx: Context) -> APIRouter:
         build = r.get("build") or {}
         pr_body = (f"Prepared by DevAtlas Migration Assistant for **{p['name']}** (target {p['target_framework']}). Behaviour should be unchanged on .NET Framework.\n\n"
                    f"{notes}\n\nBuild: {'passed' if build.get('ok') else 'not run' if not build else 'failed'}.\n\nReview the diff before merging.")
-        async with httpx.AsyncClient(timeout=30) as http:
-            resp = await http.post(f"https://api.github.com/repos/{gh[0]}/{gh[1]}/pulls", headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "DevAtlas"},
-                                   json={"title": body.title or f"Prepare for .NET 10: {', '.join(r['steps'])}", "head": r["branch"], "base": base, "body": pr_body, "draft": True})
-        if resp.status_code >= 400:
-            raise HTTPException(502, f"GitHub refused the pull request ({resp.status_code}). The branch {r['branch']} was pushed; open it on GitHub.")
-        url = resp.json().get("html_url")
+        try:
+            url = await open_pr(remote, r["branch"], base, body.title or f"Prepare for .NET 10: {', '.join(r['steps'])}", pr_body)
+        except ExportError as e:
+            raise HTTPException(e.status, e.detail)
         await ctx.get_db().transformation_runs.update_one({"_id": r["_id"]}, {"$set": {"pr_url": url}})
         if r.get("item_ids"):
             await ctx.get_db().migration_items.update_many({"_id": {"$in": [ObjectId(i) for i in r["item_ids"]]}},
                                                            {"$set": {"status": "in_review", "pr_url": url, "updated_at": ctx.now(), "updated_by": user["name"]}})
-        await ctx.audit(user, "migration.pull_request", r["branch"], {"run": run_id, "url": url})
+        await ctx.audit(user, "migration.pull_request", r["branch"], {"run": run_id, "url": url, "host": remote["host"]})
         return run_out(await load_run(run_id))
 
     # ---------------------------------------------------------------- 4.1 request recorder: mask rules, import, entry points

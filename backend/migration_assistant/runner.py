@@ -540,6 +540,11 @@ def patch(info: dict) -> str:
     return p.stdout
 
 
+def remote_url(repo: str) -> str:
+    p = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
 def remote_github(repo: str) -> tuple[str, str] | None:
     p = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, capture_output=True, text=True)
     m = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?$", p.stdout.strip())

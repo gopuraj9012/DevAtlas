@@ -5,6 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 from migration_assistant import convert, runner
@@ -246,34 +247,27 @@ def test_pull_request_pushes_and_opens_draft(client, maintainer, run_ctx, monkey
                                              "workspace": {"mode": "worktree", "repo": str(run_ctx["root"]), "worktree": str(run_ctx["root"]), "base": "x"},
                                              "started_at": None}).inserted_id
     pushed, posted = [], []
-    monkeypatch.setattr(ma_api.runner, "remote_github", lambda repo: ("acme", "shop"))
+    origin = {"url": "git@github.com:acme/shop.git"}
+    monkeypatch.setattr(ma_api.runner, "remote_url", lambda repo: origin["url"])
     monkeypatch.setattr(ma_api.runner, "default_branch", lambda repo: "main")
     monkeypatch.setattr(ma_api.runner, "_git", lambda run_id, args, cwd, check=True: pushed.append(args))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     assert client.post(f"/api/migration/runs/{rid}/pull-request", json={}, **{H: maintainer[H]}).status_code == 503
+    assert pushed == []                                                    # the token is checked before pushing
+    origin["url"] = "https://gitlab.com/acme/shop.git"
+    assert client.post(f"/api/migration/runs/{rid}/pull-request", json={}, **{H: maintainer[H]}).status_code == 409
+    origin["url"] = "git@github.com:acme/shop.git"
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    real = ma_api.integrations.open_pull_request
 
-    class Resp:
-        status_code = 201
+    async def fake(remote, head, base, title, body):
+        def handler(req):
+            posted.append((str(req.url), json.loads(req.content)))
+            return httpx.Response(201, json={"html_url": "https://github.com/acme/shop/pull/7"})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await real(remote, head, base, title, body, client=c)
 
-        def json(self):
-            return {"html_url": "https://github.com/acme/shop/pull/7"}
-
-    class FakeClient:
-        def __init__(self, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, headers, json):
-            posted.append((url, json))
-            return Resp()
-
-    monkeypatch.setattr(ma_api.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(ma_api, "open_pr", fake)
     r = client.post(f"/api/migration/runs/{rid}/pull-request", json={}, **{H: maintainer[H]})
     assert r.status_code == 200, r.text
     assert r.json()["pr_url"] == "https://github.com/acme/shop/pull/7"

@@ -67,6 +67,27 @@ class GithubExportIn(BaseModel):
     limit: int = Field(default=100, ge=1, le=300)
 
 
+class JiraExportIn(BaseModel):
+    project_key: str = Field(min_length=1, max_length=20)
+    issue_type: str = Field(default="Task", min_length=1, max_length=60)
+    labels: list[str] = Field(default_factory=lambda: ["migration", "dotnet-10"], max_length=10)
+    waves: list[int] | None = Field(default=None, max_length=100)
+    statuses: list[Literal["todo", "in_progress", "in_review", "done", "blocked", "wont_do"]] | None = None
+    limit: int = Field(default=100, ge=1, le=300)
+
+
+class BoardsExportIn(BaseModel):
+    organization: str = Field(min_length=1, max_length=128)
+    project: str = Field(min_length=1, max_length=128)
+    work_item_type: str = Field(default="Task", min_length=1, max_length=60)
+    tags: list[str] = Field(default_factory=lambda: ["migration", "dotnet-10"], max_length=10)
+    area_path: str | None = Field(default=None, max_length=256)
+    iteration_path: str | None = Field(default=None, max_length=256)
+    waves: list[int] | None = Field(default=None, max_length=100)
+    statuses: list[Literal["todo", "in_progress", "in_review", "done", "blocked", "wont_do"]] | None = None
+    limit: int = Field(default=100, ge=1, le=300)
+
+
 class RunIn(BaseModel):
     source_path: str = Field(min_length=2, max_length=500)
     item_ids: list[str] = Field(default_factory=list, max_length=500)
