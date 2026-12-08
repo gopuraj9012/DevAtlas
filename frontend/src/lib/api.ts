@@ -470,7 +470,7 @@ export interface RecordingSummary {
   entries: { entry_id: string; label: string; route: string; old: number; new: number; statuses: { old: Record<string, number>; new: Record<string, number> }; last_at: string | null;
     sql?: { expected: string[]; old: string[]; new: string[]; only_old: string[]; only_new: string[]; unexpected: string[]; not_seen: string[] } }[];
 }
-export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "codebehind" | "classic_asp" | "corewcf" | "rest_api" | "grpc_api" | "remoting" | "state_map" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
+export type RunStep = "sdk_style" | "retarget" | "multitarget" | "code_fixes" | "scaffold" | "razor_pages" | "codebehind" | "classic_asp" | "corewcf" | "rest_api" | "grpc_api" | "remoting" | "reports" | "state_map" | "rewrite" | "recorder" | "adapters" | "characterize" | "gateway" | "build_fix";
 export type FixRule = "httpcontext" | "appsettings" | "binaryformatter";
 export interface MigrationRun {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "build_failed" | "no_changes" | "failed" | "discarded";
@@ -500,6 +500,7 @@ export interface MigrationRun {
     rest_api?: ServiceApiResult | null;
     grpc_api?: ServiceApiResult | null;
     remoting?: RemotingResult | null;
+    reports?: ReportsResult | null;
   } | null;
 }
 export interface CoreWcfResult {
@@ -516,6 +517,11 @@ export interface ServiceApiResult {
 export interface RemotingResult {
   projects: { project: string; skeleton: string | null; build_ok: boolean | null; errors: { file: string; line: number; code: string; message: string }[];
     components: { type: string; tech: "Remoting" | "COM+"; methods: number; callers: number; hosting: string[]; complus: string[]; left_out: string[] }[] }[];
+  notes: string[];
+}
+export interface ReportsResult {
+  reports: { file: string; kind: "RDLC" | "RDL" | "Crystal"; target: string; target_label: string; why: string; size: "S" | "M" | "L";
+    datasets: string[]; used_by: string[]; unused: boolean; error: string | null }[];
   notes: string[];
 }
 export interface StateMapRow {

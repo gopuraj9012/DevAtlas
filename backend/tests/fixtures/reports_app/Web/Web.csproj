@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Shop.Web</RootNamespace>
+    <AssemblyName>Shop.Web</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="CrystalDecisions.CrystalReports.Engine, Version=13.0.4000.0" />
+    <Reference Include="Microsoft.ReportViewer.WebForms, Version=15.0.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Controllers\ReportController.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="SalesReport.aspx" />
+    <Content Include="Reports\Sales.rdlc" />
+    <Content Include="Reports\SalesDetail.rdlc" />
+    <Content Include="Reports\Inventory.rdl" />
+    <Content Include="Reports\Invoice.rpt" />
+    <Content Include="Reports\Packing.rpt" />
+  </ItemGroup>
+</Project>

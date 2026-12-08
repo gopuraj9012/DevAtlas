@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition">
+  <DataSources>
+    <DataSource Name="StockDb">
+      <ConnectionProperties>
+        <DataProvider>SQL</DataProvider>
+        <ConnectString>Data Source=sql01;Initial Catalog=Stock;User ID=rpt;Password=Secret1</ConnectString>
+      </ConnectionProperties>
+    </DataSource>
+    <DataSource Name="Shared">
+      <DataSourceReference>/Data Sources/Warehouse</DataSourceReference>
+    </DataSource>
+  </DataSources>
+  <DataSets>
+    <DataSet Name="Levels">
+      <Query>
+        <DataSourceName>StockDb</DataSourceName>
+        <CommandType>StoredProcedure</CommandType>
+        <CommandText>dbo.usp_StockLevels</CommandText>
+        <QueryParameters><QueryParameter Name="@WarehouseId"><Value>=Parameters!WarehouseId.Value</Value></QueryParameter></QueryParameters>
+      </Query>
+      <Fields><Field Name="Sku"><DataField>Sku</DataField></Field><Field Name="OnHand"><DataField>OnHand</DataField></Field></Fields>
+    </DataSet>
+    <DataSet Name="Warehouses">
+      <Query><DataSourceName>Shared</DataSourceName><CommandText>SELECT Id, Name FROM dbo.Warehouses ORDER BY Name</CommandText></Query>
+      <Fields><Field Name="Id"><DataField>Id</DataField></Field><Field Name="Name"><DataField>Name</DataField></Field></Fields>
+    </DataSet>
+  </DataSets>
+  <ReportSections><ReportSection><Body><ReportItems><Tablix Name="tblLevels" /></ReportItems></Body></ReportSection></ReportSections>
+  <ReportParameters><ReportParameter Name="WarehouseId"><DataType>Integer</DataType></ReportParameter></ReportParameters>
+</Report>

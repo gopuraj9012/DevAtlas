@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Report xmlns="http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition" xmlns:rd="http://schemas.microsoft.com/SQLServer/reporting/reportdesigner">
+  <DataSources>
+    <DataSource Name="SalesDS">
+      <ConnectionProperties>
+        <DataProvider>System.Data.DataSet</DataProvider>
+        <ConnectString>/* Local Connection */</ConnectString>
+      </ConnectionProperties>
+      <rd:DataSourceID>5d1c2b8e-1111-4a3b-9c0d-000000000001</rd:DataSourceID>
+    </DataSource>
+  </DataSources>
+  <DataSets>
+    <DataSet Name="SalesData">
+      <Query>
+        <DataSourceName>SalesDS</DataSourceName>
+        <CommandText>/* Local Query */</CommandText>
+      </Query>
+      <Fields>
+        <Field Name="Region"><DataField>Region</DataField><rd:TypeName>System.String</rd:TypeName></Field>
+        <Field Name="Month"><DataField>Month</DataField><rd:TypeName>System.Int32</rd:TypeName></Field>
+        <Field Name="Total"><DataField>Total</DataField><rd:TypeName>System.Decimal</rd:TypeName></Field>
+      </Fields>
+      <rd:DataSetInfo>
+        <rd:DataSetName>Shop.Data</rd:DataSetName>
+        <rd:TableName>SalesRow</rd:TableName>
+        <rd:ObjectDataSourceType>Shop.Data.SalesRow, Shop.Data</rd:ObjectDataSourceType>
+      </rd:DataSetInfo>
+    </DataSet>
+  </DataSets>
+  <ReportSections>
+    <ReportSection>
+      <Body>
+        <ReportItems>
+          <Tablix Name="tblSales"><TablixBody /></Tablix>
+          <Chart Name="chtByMonth" />
+          <Subreport Name="subDetail"><ReportName>SalesDetail</ReportName></Subreport>
+          <Textbox Name="txtTitle"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Code.Title(Parameters!Year.Value)</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox>
+        </ReportItems>
+      </Body>
+      <Page><PageHeight>11in</PageHeight><PageWidth>8.5in</PageWidth></Page>
+    </ReportSection>
+  </ReportSections>
+  <ReportParameters>
+    <ReportParameter Name="Year"><DataType>Integer</DataType><Prompt>Year</Prompt></ReportParameter>
+  </ReportParameters>
+  <Code>Public Function Title(y As Integer) As String
+  Return "Sales " &amp; y
+End Function</Code>
+</Report>
