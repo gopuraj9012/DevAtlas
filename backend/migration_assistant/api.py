@@ -466,7 +466,7 @@ def build_router(ctx: Context) -> APIRouter:
                 title = "convert to .NET 10" if converting else "prepare for .NET 10"
                 out["commit"] = runner.commit(rid, wt, f"DevAtlas: {title} ({', '.join(body.steps)})\n\n{summary}\n\nPlan: {p['name']}")
                 if converting:
-                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages", "codebehind", "classic_asp", "corewcf", "rest_api", "grpc_api", "state_map")} | {"gateway": state.get("gateway_out")}
+                    out["net10"] = {k: state.get(k) for k in ("net10_projects", "net10_targets", "smoke", "todos", "leftovers", "rewrite_stats", "recorder", "characterization", "adapters", "razor_pages", "codebehind", "classic_asp", "corewcf", "rest_api", "grpc_api", "remoting", "state_map")} | {"gateway": state.get("gateway_out")}
                 if "build_fix" in body.steps and state.get("build"):
                     out["build"] = state["build"]
                 elif converting and body.build and state.get("net10_targets"):
