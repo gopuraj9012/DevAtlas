@@ -435,12 +435,12 @@ export interface ParityRecording {
   request?: RecordingPart; response?: RecordingPart; response_size?: number | null; response_type?: string | null;
   sql?: { text: string; type: string; params: string[]; ms: number | null; objects: string[] }[]; sql_objects?: string[];
 }
-export interface ParityRules { compare_headers: string[]; body_patterns: string[]; ignore_json_paths: string[]; threshold: number }
-export interface ParitySettings { old_url: string | null; new_url: string | null; rules: ParityRules; defaults: ParityRules; allowed_hosts: string[] }
+export interface ParityRules { compare_headers: string[]; body_patterns: string[]; ignore_json_paths: string[]; threshold: number; webforms: "auto" | "on" | "off"; visual_tolerance: number }
+export interface ParitySettings { old_url: string | null; new_url: string | null; rules: ParityRules; defaults: ParityRules; allowed_hosts: string[]; screenshots: "playwright" | "browser" | null }
 export interface ParityRoute { entry_id: string; label: string | null; route: string | null; wave: number | null; total: number; equal: number; score: number; green: boolean; failed_checks: Record<string, number> }
 export interface ParityReplay {
   id: string; plan_id: string; status: "queued" | "running" | "succeeded" | "failed"; old_url: string | null; new_url: string; mode: "live" | "recorded";
-  include_unsafe: boolean; requests: number; rules: ParityRules; started_at: string | null; finished_at: string | null; started_by: string; error?: string | null;
+  include_unsafe: boolean; screenshots?: boolean; requests: number; rules: ParityRules; started_at: string | null; finished_at: string | null; started_by: string; error?: string | null;
   routes?: ParityRoute[]; equal?: number; total?: number; score?: number | null; green_routes?: number; progress?: { done: number; total: number } | null;
 }
 export interface ParitySide { status?: number | null; content_type?: string | null; size?: number | null; ms?: number | null; error?: string | null; headers?: Record<string, string>; body?: string | null }
@@ -448,6 +448,7 @@ export interface ParityResult {
   id: string; replay_id: string | null; recording_id: string | null; route: string; entry_label: string | null; at: string | null;
   request: { method: string; path: string; query: string | null }; old: ParitySide; new: ParitySide; equal: boolean;
   checks: Record<string, boolean | null>; diffs: { check: string; detail: string; diff?: string }[];
+  webforms?: boolean; visual?: { changed_pct: number | null; box: number[] | null; size: number[] | null; error: string | null }; screens?: { old?: string; new?: string; diff?: string };
 }
 export interface GatewayRouteRow {
   entry_id: string; label: string; route: string; wave: number | null; project: string | null; paths: string[]; target: "old" | "new";

@@ -6,6 +6,12 @@ timestamps, anti-forgery tokens and cache-busting `?v=` hashes become placeholde
 stream (attribute order, quotes and whitespace do not matter), JSON structurally. The SQL check compares the tables and
 procedures each side used for that entry point (from 4.2). A route's parity score is the share of its requests where
 every check passed.
+
+Phase 5.6 adds Web Forms pages: when the old page is a Web Forms page (or the rule says so), the framework's plumbing is
+left out on both sides before comparing: __VIEWSTATE, __EVENTVALIDATION and the other hidden fields (and the new app's
+__DEVATLASSTATE and anti-forgery token), WebResource.axd/ScriptResource.axd scripts and the __doPostBack script, generated
+ids (ctl00_MainContent_txtName) and naming-container names (ctl00$MainContent$txtName becomes txtname), the form's action
+and postback handlers. Screenshot diffs (screens.py) are an optional visual check on top.
 """
 from __future__ import annotations
 
@@ -30,7 +36,14 @@ DEFAULT_RULES = {
     ],
     "ignore_json_paths": ["$.traceId", "$.requestId"],
     "threshold": 95,
+    "webforms": "auto",          # auto: Web Forms rules when the old page has __VIEWSTATE; on; off
+    "visual_tolerance": 1.0,     # screenshot check passes when at most this % of pixels changed
 }
+WEBFORMS_HIDDEN = {"__viewstate", "__viewstategenerator", "__viewstateencrypted", "__eventvalidation", "__eventtarget", "__eventargument", "__lastfocus",
+                   "__previouspage", "__scrollpositionx", "__scrollpositiony", "__devatlasstate", "__requestverificationtoken", "__viewstatefieldcount"}
+WEBFORMS_SCRIPT_SRC = re.compile(r"(WebResource|ScriptResource)\.axd", re.I)
+WEBFORMS_SCRIPT_TEXT = re.compile(r"__doPostBack|WebForm_|\btheForm\b|Sys\.WebForms|Sys\.Application|ValidatorOnSubmit|Page_Validators", re.I)
+POSTBACK_JS = re.compile(r"__doPostBack|WebForm_DoPostBack|WebForm_PostBack|javascript:\s*WebForm_", re.I)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 DROP_REQUEST_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "accept-encoding", "cookie", "authorization", "x-forwarded-for",
                         "x-forwarded-host", "x-forwarded-proto", "traceparent", "request-id", "upgrade-insecure-requests", "x-original-for", "x-original-host"}
@@ -46,7 +59,14 @@ def clean_rules(rules: dict | None) -> dict:
         out[k] = [str(x).strip() for x in (DEFAULT_RULES[k] if v is None else v) if str(x).strip()][:60]
     t = r.get("threshold")
     out["threshold"] = max(50, min(100, int(t))) if isinstance(t, (int, float)) else DEFAULT_RULES["threshold"]
+    out["webforms"] = r.get("webforms") if r.get("webforms") in ("auto", "on", "off") else DEFAULT_RULES["webforms"]
+    v = r.get("visual_tolerance")
+    out["visual_tolerance"] = max(0.0, min(50.0, float(v))) if isinstance(v, (int, float)) else DEFAULT_RULES["visual_tolerance"]
     return out
+
+
+def looks_webforms(body: str | None) -> bool:
+    return bool(body) and ("__VIEWSTATE" in body or "__DEVATLASSTATE" in body or "aspNetHidden" in body)
 
 
 # ------------------------------------------------------------------ where replays may go
@@ -85,11 +105,14 @@ def check_target(url: str | None) -> str | None:
 class _Tokens(HTMLParser):
     SKIP_ATTRS = {"nonce", "integrity"}
 
-    def __init__(self, sub):
+    def __init__(self, sub, webforms: bool = False):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
         self.sub = sub
-        self._skip = 0
+        self.webforms = webforms
+        self._skip_tag: str | None = None   # inside an element left out with everything in it
+        self._skip_depth = 0
+        self._script: list[str] | None = None   # an inline script held back until its text shows whether it is Web Forms plumbing
 
     def _attrs(self, tag, attrs):
         d = {}
@@ -103,33 +126,81 @@ class _Tokens(HTMLParser):
                 if v.startswith(("/", "~/")) and not v.startswith("//"):   # IIS paths are case-insensitive: /Content/site.css == /Content/Site.css
                     path, sep, rest = v.partition("?")
                     v = path.lower() + sep + rest
+            if self.webforms:
+                if k in ("id", "for") or (tag == "form" and k in ("action", "onsubmit", "name")):
+                    continue
+                if k.startswith("on") and POSTBACK_JS.search(v):
+                    continue
+                if k == "href" and POSTBACK_JS.search(v):
+                    v = TOKEN
+                if k == "name":
+                    v = v.rsplit("$", 1)[-1].lower()
             d[k] = self.sub(v)
         if tag == "input" and d.get("name") == "__RequestVerificationToken":
             d["value"] = TOKEN
         return " ".join(f'{k}="{v}"' for k, v in sorted(d.items()))
 
+    VOID = ("br", "img", "input", "link", "meta", "hr", "area", "base", "col", "embed", "source", "track", "wbr")
+
+    def _leave_out(self, tag, attrs) -> bool:
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "script" and "browserlink" in a.get("id", "").lower():
+            return True
+        if not self.webforms:
+            return False
+        if tag == "input" and a.get("type", "").lower() == "hidden" and a.get("name", "").lower() in WEBFORMS_HIDDEN:
+            return True
+        if tag == "div" and "aspnethidden" in a.get("class", "").lower().split():
+            return True
+        return tag == "script" and bool(WEBFORMS_SCRIPT_SRC.search(a.get("src", "")))
+
     def handle_starttag(self, tag, attrs):
-        if tag == "script" and any(k == "id" and v and "browserlink" in v.lower() for k, v in attrs):
-            self._skip += 1
+        if self._skip_tag:
+            if tag == self._skip_tag:
+                self._skip_depth += 1
+            return
+        if self._leave_out(tag, attrs):
+            if tag not in self.VOID:
+                self._skip_tag, self._skip_depth = tag, 1
+            return
+        tok = f"<{tag} {self._attrs(tag, attrs)}>".replace(" >", ">")
+        if self.webforms and tag == "script" and not any(k.lower() == "src" for k, _ in attrs):
+            self._script = [tok]
+            return
+        self.out.append(tok)
+
+    def handle_startendtag(self, tag, attrs):
+        if self._skip_tag:
+            return
+        if self._leave_out(tag, attrs):
             return
         self.out.append(f"<{tag} {self._attrs(tag, attrs)}>".replace(" >", ">"))
 
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-
     def handle_endtag(self, tag):
-        if self._skip and tag == "script":
-            self._skip -= 1
+        if self._skip_tag:
+            if tag == self._skip_tag:
+                self._skip_depth -= 1
+                if self._skip_depth == 0:
+                    self._skip_tag = None
             return
-        if tag not in ("br", "img", "input", "link", "meta", "hr"):
+        if self._script is not None and tag == "script":
+            held, self._script = self._script, None
+            if not WEBFORMS_SCRIPT_TEXT.search(" ".join(held[1:])):
+                self.out += held + ["</script>"]
+            return
+        if tag not in self.VOID:
             self.out.append(f"</{tag}>")
 
     def handle_data(self, data):
-        if self._skip:
+        if self._skip_tag:
             return
         t = re.sub(r"\s+", " ", data).strip()
-        if t:
-            self.out.append(self.sub(t))
+        if not t:
+            return
+        if self._script is not None:
+            self._script.append(self.sub(t))
+            return
+        self.out.append(self.sub(t))
 
 
 class Normaliser:
@@ -144,14 +215,18 @@ class Normaliser:
                 pass
         self.headers = [h.lower() for h in r["compare_headers"]]
         self.json_ignore = set(r["ignore_json_paths"])
+        self.webforms = r["webforms"]
+
+    def webforms_for(self, old_body: str | None) -> bool:
+        return self.webforms == "on" or (self.webforms == "auto" and looks_webforms(old_body))
 
     def sub(self, s: str) -> str:
         for p in self.patterns:
             s = p.sub(TOKEN, s)
         return s
 
-    def html(self, text: str) -> list[str]:
-        t = _Tokens(self.sub)
+    def html(self, text: str, webforms: bool = False) -> list[str]:
+        t = _Tokens(self.sub, webforms)
         try:
             t.feed(text)
             t.close()
@@ -173,7 +248,7 @@ class Normaliser:
             return self.sub(node)
         return node
 
-    def body(self, body: str | None, content_type: str | None) -> tuple[str, object]:
+    def body(self, body: str | None, content_type: str | None, webforms: bool = False) -> tuple[str, object]:
         """-> (kind, normalised) with kind json | html | text | empty."""
         if not body:
             return "empty", None
@@ -184,7 +259,7 @@ class Normaliser:
             except ValueError:
                 pass
         if "html" in ct or body.lstrip().lower().startswith(("<!doctype", "<html")):
-            return "html", self.html(body)
+            return "html", self.html(body, webforms)
         return "text", self.text(body)
 
     def header(self, headers: dict, name: str) -> str | None:
@@ -241,8 +316,9 @@ def compare(old: dict, new: dict, norm: Normaliser, sql: dict | None = None) -> 
             hd.append(f"{h}: {a!r} → {b!r}")
     checks["headers"] = not hd
     diffs += [{"check": "headers", "detail": d} for d in hd]
-    ka, na = norm.body(old.get("body"), old.get("content_type"))
-    kb, nb = norm.body(new.get("body"), new.get("content_type"))
+    wf = norm.webforms_for(old.get("body"))
+    ka, na = norm.body(old.get("body"), old.get("content_type"), wf)
+    kb, nb = norm.body(new.get("body"), new.get("content_type"), wf)
     if old.get("hash") or new.get("hash"):
         checks["body"] = old.get("hash") == new.get("hash")
         if not checks["body"]:
@@ -269,7 +345,23 @@ def compare(old: dict, new: dict, norm: Normaliser, sql: dict | None = None) -> 
             diffs.append({"check": "sql", "detail": "; ".join(x for x in [f"old only: {', '.join(only_old)}" if only_old else "",
                                                                          f"new only: {', '.join(only_new)}" if only_new else ""] if x)})
     equal = all(v is not False for v in checks.values()) and checks.get("body") is not None
-    return {"equal": equal, "checks": checks, "diffs": diffs[:40]}
+    return {"equal": equal, "checks": checks, "diffs": diffs[:40], "webforms": wf}
+
+
+def add_visual(res: dict, visual: dict, tolerance: float) -> dict:
+    """Fold a screenshot comparison ({changed_pct, box} or {error}) into a compare() result."""
+    if visual.get("error"):
+        res["checks"]["visual"] = None
+        res["diffs"].append({"check": "visual", "detail": f"No screenshot comparison: {visual['error']}"})
+        return res
+    ok = visual["changed_pct"] <= tolerance
+    res["checks"]["visual"] = ok
+    if not ok:
+        box = visual.get("box")
+        res["diffs"].append({"check": "visual", "detail": f"{visual['changed_pct']}% of pixels differ (tolerance {tolerance}%)"
+                             + (f", in the area x {box[0]}-{box[2]}, y {box[1]}-{box[3]}" if box else "")})
+    res["equal"] = res["equal"] and ok
+    return res
 
 
 # ------------------------------------------------------------------ requests to replay

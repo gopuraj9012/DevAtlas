@@ -25,6 +25,7 @@ COLLECTIONS = {
     "transformation_runs": [[("plan_id", 1), ("started_at", -1)]],
     "parity_results": [[("plan_id", 1), ("route", 1), ("at", -1)], [("replay_id", 1), ("route", 1)]],
     "parity_replays": [[("plan_id", 1), ("started_at", -1)]],
+    "parity_screens": [[("result_id", 1)], [("plan_id", 1)]],
     "gateway_requests": [[("plan_id", 1), ("status", 1), ("requested_at", -1)]],
     "parity_sql": [[("plan_id", 1), ("recording_id", 1), ("t", 1)]],
     "parity_recordings": [[("plan_id", 1), ("entry_id", 1), ("side", 1)], [("plan_id", 1), ("rid", 1)], [("plan_id", 1), ("at", -1)]],
@@ -92,6 +93,8 @@ class ParityRulesIn(BaseModel):
     body_patterns: list[str] | None = Field(default=None, max_length=60)
     ignore_json_paths: list[str] | None = Field(default=None, max_length=60)
     threshold: int | None = Field(default=None, ge=50, le=100)
+    webforms: Literal["auto", "on", "off"] | None = None
+    visual_tolerance: float | None = Field(default=None, ge=0, le=50)
 
 
 class ParitySettingsIn(BaseModel):
@@ -103,6 +106,7 @@ class ParitySettingsIn(BaseModel):
 class ReplayIn(BaseModel):
     entry_ids: list[str] = Field(default_factory=list, max_length=2000)
     include_unsafe: bool = False      # also replay POST/PUT/DELETE (they change data in the test environment)
+    screenshots: bool = False         # 5.6: also compare screenshots of GET pages that return HTML (needs the old app's URL)
     limit: int = Field(default=200, ge=1, le=2000)
 
 

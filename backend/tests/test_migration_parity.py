@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from migration_assistant import parity, recorder
+from migration_assistant import parity, recorder, screens
 
 H = "headers"
 FIXTURE = Path(__file__).parent / "fixtures" / "shop_net48"
@@ -119,7 +119,7 @@ def par_ctx(client, maintainer, db):
         db[coll].delete_many({"codebase": cb})
     db.projects.delete_many({"codebase": cb})
     db.articles.delete_many({"project": {"$in": [p["name"] for p in r.json()["projects"]]}})
-    for coll in ("migration_plans", "migration_items", "transformation_runs", "parity_recordings", "parity_replays", "parity_results", "parity_sql"):
+    for coll in ("migration_plans", "migration_items", "transformation_runs", "parity_recordings", "parity_replays", "parity_results", "parity_sql", "parity_screens"):
         db[coll].delete_many({})
 
 
@@ -183,3 +183,26 @@ def test_parity_settings_and_replays(client, maintainer, member, par_ctx, monkey
     d2 = _wait(client, client.post(f"/api/migration/plans/{pid}/parity/replays", json={"include_unsafe": True}, **{H: maintainer[H]}).json()["id"], maintainer[H])
     assert d2["mode"] == "recorded" and d2["requests"] == 3 and d2["status"] == "succeeded"
     assert [r["id"] for r in client.get(f"/api/migration/plans/{pid}/parity/replays", **{H: member[H]}).json()] == [d2["id"], d["id"]]
+
+
+@pytest.mark.skipif(screens.available() is None, reason="no browser for screenshots on this machine")
+def test_replay_with_screenshots(client, maintainer, member, par_ctx, monkeypatch):
+    """5.6: GET pages answering HTML on both sides are also drawn and compared; the result carries the three images."""
+    monkeypatch.delenv("PARITY_ALLOWED_HOSTS", raising=False)
+    pid = par_ctx["plan"]["id"]
+    put = lambda body: client.put(f"/api/migration/plans/{pid}/parity/settings", json=body, **{H: maintainer[H]})  # noqa: E731
+    assert put({"old_url": "", "new_url": par_ctx["new"]}).status_code == 200
+    assert client.post(f"/api/migration/plans/{pid}/parity/replays", json={"screenshots": True}, **{H: maintainer[H]}).status_code == 400   # needs the old URL
+    assert put({"old_url": par_ctx["old"], "new_url": par_ctx["new"], "rules": {"visual_tolerance": 0}}).json()["screenshots"] in ("playwright", "browser")
+    st = client.post(f"/api/migration/plans/{pid}/parity/replays", json={"screenshots": True}, **{H: maintainer[H]})
+    assert st.status_code == 200, st.text
+    d = _wait(client, st.json()["id"], maintainer[H], 120)
+    assert d["status"] == "succeeded" and d["screenshots"] is True
+    res = client.get(f"/api/migration/plans/{pid}/parity?replay_id={d['id']}", **{H: member[H]}).json()
+    page = next(x for x in res if x["request"]["path"] == "/")
+    js = next(x for x in res if x["request"]["path"] == "/Home/Index/7")
+    assert "visual" not in js["checks"]                                       # JSON is not drawn
+    assert page["checks"]["visual"] is False and page["visual"]["changed_pct"] > 0   # the dates differ on screen, though the body check ignores them
+    full = client.get(f"/api/migration/parity/results/{page['id']}", **{H: member[H]}).json()
+    assert set(full["screens"]) == {"old", "new", "diff"} and full["screens"]["diff"].startswith("data:image/jpeg;base64,")
+    assert "screens" not in client.get(f"/api/migration/parity/results/{js['id']}", **{H: member[H]}).json()

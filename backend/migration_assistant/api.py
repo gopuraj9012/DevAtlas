@@ -9,12 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from bson import ObjectId
+from bson import Binary, ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 import asyncio
+import base64
 import os
 import re
 import secrets
@@ -23,7 +24,7 @@ from pathlib import Path
 import httpx
 
 from . import ai as ai_mod
-from . import characterize, gateway, parity, planner, recorder, runner, workspace
+from . import characterize, gateway, parity, planner, recorder, runner, screens, workspace
 from .export import ExportError, create_github_issues, to_csv
 from .models import COLLECTIONS, GenerateIn, GatewayDecisionIn, GatewayRequestIn, GatewaySwitchIn, GithubExportIn, ItemIn, ItemUpdate, ParitySettingsIn, PlanAIIn, PlanIn, PlanUpdate, PullRequestIn, RecorderRules, RecordingsIn, ReplayIn, RunIn, StrategyOverride
 
@@ -56,6 +57,7 @@ async def ensure_indexes(db) -> None:
 
 RUN_TASKS: set = set()   # keep background runs referenced until they finish
 REPLAY_PROGRESS: dict[str, dict] = {}   # replay id -> {done, total} while it runs
+SCREENS_MAX = 40                          # 5.6: screenshot pairs per replay (each takes a few seconds)
 
 
 def build_router(ctx: Context) -> APIRouter:
@@ -212,6 +214,7 @@ def build_router(ctx: Context) -> APIRouter:
                    "parity": (await db.parity_results.delete_many({"plan_id": p["_id"]})).deleted_count,
                    "recordings": (await db.parity_recordings.delete_many({"plan_id": p["_id"]})).deleted_count}
         await db.parity_replays.delete_many({"plan_id": p["_id"]})
+        await db.parity_screens.delete_many({"plan_id": p["_id"]})
         await db.gateway_requests.delete_many({"plan_id": p["_id"]})
         await db.parity_sql.delete_many({"plan_id": p["_id"]})
         await db.migration_plans.delete_one({"_id": p["_id"]})
@@ -790,7 +793,7 @@ def build_router(ctx: Context) -> APIRouter:
     def parity_settings_out(p: dict) -> dict:
         s = p.get("parity") or {}
         return {"old_url": s.get("old_url"), "new_url": s.get("new_url"), "rules": parity.clean_rules(s.get("rules")), "defaults": parity.DEFAULT_RULES,
-                "allowed_hosts": sorted(parity.allowed_hosts())}
+                "allowed_hosts": sorted(parity.allowed_hosts()), "screenshots": screens.available()}
 
     @router.get("/plans/{plan_id}/parity/settings")
     async def get_parity_settings(plan_id: str):
@@ -839,6 +842,10 @@ def build_router(ctx: Context) -> APIRouter:
                 raise HTTPException(400, err)
         if await db.parity_replays.find_one({"plan_id": p["_id"], "status": {"$in": ["queued", "running"]}}):
             raise HTTPException(409, "A replay is already running for this plan.")
+        if body.screenshots and not old_url:
+            raise HTTPException(400, "Screenshots need the old app's URL (Parity settings): recorded responses cannot be drawn.")
+        if body.screenshots and not screens.available():
+            raise HTTPException(400, "No browser for screenshots on the server: install Playwright, Edge or Chrome, or set PARITY_BROWSER.")
         q: dict = {"plan_id": p["_id"], "side": "old", "entry_id": {"$in": body.entry_ids} if body.entry_ids else {"$ne": None}}
         if not body.include_unsafe:
             q["method"] = {"$in": sorted(parity.SAFE_METHODS)}
@@ -857,15 +864,29 @@ def build_router(ctx: Context) -> APIRouter:
         entries = {e["entry_id"]: e for e in await plan_entries(p)}
         rules = parity.clean_rules(settings.get("rules"))
         doc = {"plan_id": p["_id"], "status": "queued", "old_url": old_url, "new_url": new_url, "mode": "live" if old_url else "recorded",
-               "include_unsafe": body.include_unsafe, "requests": len(recs), "rules": rules, "started_at": ctx.now(), "started_by": user["name"]}
+               "include_unsafe": body.include_unsafe, "screenshots": body.screenshots, "requests": len(recs), "rules": rules, "started_at": ctx.now(), "started_by": user["name"]}
         rid = str((await db.parity_replays.insert_one(doc)).inserted_id)
         REPLAY_PROGRESS[rid] = {"done": 0, "total": len(recs)}
         await ctx.audit(user, "migration.parity_replay", p["name"], {"replay": rid, "requests": len(recs), "old": old_url, "new": new_url, "unsafe": body.include_unsafe})
         masker = recorder.Masker(p.get("recorder"))
         norm = parity.Normaliser(rules)
 
+        def visual(r: dict, old: dict, new: dict, shots: list[int]) -> dict | None:
+            """5.6: screenshots of a GET page that answered 200 with HTML on both sides (at most SCREENS_MAX per replay)."""
+            html = all(s.get("status") == 200 and "html" in (s.get("content_type") or "").lower() for s in (old, new))
+            if not (body.screenshots and r["method"] == "GET" and html) or shots[0] >= SCREENS_MAX:
+                return None
+            shots[0] += 1
+            path = r["path"] + (r.get("query") or "")
+            a, err_a = screens.capture(old_url.rstrip("/") + path)
+            b, err_b = screens.capture(new_url.rstrip("/") + path)
+            if err_a or err_b:
+                return {"error": "; ".join(f"{side} app: {e}" for side, e in (("old", err_a), ("new", err_b)) if e)}
+            return screens.compare(a, b)
+
         def job() -> list[dict]:
             out = []
+            shots = [0]
             with httpx.Client(timeout=30, follow_redirects=False, verify=False) as client:   # test environments, often with development certificates
                 for r in recs:
                     if old_url:
@@ -878,6 +899,11 @@ def build_router(ctx: Context) -> APIRouter:
                     if not old_url and new.get("body"):
                         new["body"] = masker.body(new["body"], new.get("content_type"))   # the recorded body was masked: mask the new one the same way
                     res = parity.compare(old, new, norm, sql_of.get(r["entry_id"]))
+                    vis = visual(r, old, new, shots)
+                    if vis is not None:
+                        parity.add_visual(res, vis, rules["visual_tolerance"])
+                        res["visual"] = {k: vis.get(k) for k in ("changed_pct", "box", "size", "error")}
+                        res["_screens"] = {k: vis[k] for k in ("old", "new", "diff") if vis.get(k)}
                     for side in (old, new):
                         if side.get("body"):
                             side["body"] = masker.body(side["body"], side.get("content_type"))
@@ -893,8 +919,13 @@ def build_router(ctx: Context) -> APIRouter:
                 results = await asyncio.to_thread(job)
                 stamp = ctx.now()
                 if results:
-                    await db.parity_results.insert_many([{**x, "plan_id": p["_id"], "replay_id": ObjectId(rid), "at": stamp,
-                                                          "entry_label": (entries.get(x["route"]) or {}).get("label")} for x in results])
+                    pics = [x.pop("_screens", None) for x in results]
+                    ins = await db.parity_results.insert_many([{**x, "plan_id": p["_id"], "replay_id": ObjectId(rid), "at": stamp,
+                                                                "entry_label": (entries.get(x["route"]) or {}).get("label")} for x in results])
+                    docs = [{"plan_id": p["_id"], "replay_id": ObjectId(rid), "result_id": i, "images": {k: Binary(v) for k, v in pic.items()}}
+                            for i, pic in zip(ins.inserted_ids, pics) if pic]
+                    if docs:
+                        await db.parity_screens.insert_many(docs)
                 routes: dict = {}
                 for x in results:
                     g = routes.setdefault(x["route"], {"entry_id": x["route"], "label": (entries.get(x["route"]) or {}).get("label"),
@@ -968,7 +999,11 @@ def build_router(ctx: Context) -> APIRouter:
         r = await ctx.get_db().parity_results.find_one({"_id": oid(result_id, "parity result")})
         if not r:
             raise HTTPException(404, "That result does not exist.")
-        return result_out(r, True)
+        out = result_out(r, True)
+        shot = await ctx.get_db().parity_screens.find_one({"result_id": r["_id"]})
+        if shot:   # 5.6: the screenshots, as data URLs (the API needs a token, so an <img src> to an endpoint would not load)
+            out["screens"] = {k: "data:image/jpeg;base64," + base64.b64encode(bytes(v)).decode("ascii") for k, v in (shot.get("images") or {}).items()}
+        return out
 
     # ------------------------------------------------------------------ 4.5 the strangler-fig gateway
 

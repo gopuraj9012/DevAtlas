@@ -170,3 +170,6 @@ Imports build a deep code map with a tree-sitter C# parser (`backend/code_index.
 
 ## Migration assistant, phase 5.5: state mapping (2026-12-08)
 `migration_assistant/state_map.py`, run step `state_map`: regex scan (C# indexers and Add/Insert/Remove/Get, VBScript `Session("k")`, `Contents.Remove`) with the enclosing method to tell start-up writes from per-request ones. Tests in `tests/test_migration_state_map.py` run it over both fixtures (Web Forms shop and classic ASP shop): Cart is a collection in session (review), UserName and User go to claims, Messages and Visits change at run time (review), SiteName is configuration.
+
+## Migration assistant, phase 5.6: page parity (2026-12-08)
+`parity.py` Web Forms normalisation (`_Tokens(webforms=True)`: hidden fields, `aspNetHidden` divs, axd scripts, inline postback scripts held back and dropped, ids, `for`, `$` name prefixes, form action) and `screens.py` (Playwright if importable, else headless Edge/Chrome via `--screenshot`; Pillow diff). Playwright is not installed on Raj's laptop; Edge is, so screenshots use Edge. Tests: `tests/test_migration_page_parity.py` (normalisation, image diff, a real capture) and `test_replay_with_screenshots` in `test_migration_parity.py`; capture tests skip when no browser is found.

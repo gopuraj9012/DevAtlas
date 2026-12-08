@@ -12,18 +12,18 @@ import { Pill } from "@/components/kb/Bits";
 
 const lines = (v: string) => v.split("\n").map((s) => s.trim()).filter(Boolean);
 const live = (r?: ParityReplay) => !!r && (r.status === "queued" || r.status === "running");
-const CHECK: Record<string, string> = { status: "status", headers: "headers", body: "body", sql: "SQL" };
+const CHECK: Record<string, string> = { status: "status", headers: "headers", body: "body", sql: "SQL", visual: "screenshot" };
 
 function SettingsDialog({ plan, onClose }: { plan: MigrationPlan; onClose: () => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["migration", "parity-settings", plan.id], queryFn: () => api<ParitySettings>(`/migration/plans/${plan.id}/parity/settings`) });
-  const [f, setF] = useState<{ old_url: string; new_url: string; threshold: string; compare_headers: string; body_patterns: string; ignore_json_paths: string } | null>(null);
+  const [f, setF] = useState<{ old_url: string; new_url: string; threshold: string; compare_headers: string; body_patterns: string; ignore_json_paths: string; webforms: string; visual_tolerance: string } | null>(null);
   const s = q.data;
   const form = f ?? (s ? { old_url: s.old_url ?? "", new_url: s.new_url ?? "", threshold: String(s.rules.threshold), compare_headers: s.rules.compare_headers.join("\n"),
-    body_patterns: s.rules.body_patterns.join("\n"), ignore_json_paths: s.rules.ignore_json_paths.join("\n") } : null);
+    body_patterns: s.rules.body_patterns.join("\n"), ignore_json_paths: s.rules.ignore_json_paths.join("\n"), webforms: s.rules.webforms, visual_tolerance: String(s.rules.visual_tolerance) } : null);
   const save = useMutation({
     mutationFn: () => api(`/migration/plans/${plan.id}/parity/settings`, { method: "PUT", body: { old_url: form!.old_url, new_url: form!.new_url, rules: {
-      threshold: Number(form!.threshold) || 95, compare_headers: lines(form!.compare_headers), body_patterns: lines(form!.body_patterns), ignore_json_paths: lines(form!.ignore_json_paths) } } }),
+      threshold: Number(form!.threshold) || 95, webforms: form!.webforms, visual_tolerance: Number(form!.visual_tolerance) >= 0 ? Number(form!.visual_tolerance) : 1, compare_headers: lines(form!.compare_headers), body_patterns: lines(form!.body_patterns), ignore_json_paths: lines(form!.ignore_json_paths) } } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["migration"] }); toast.success("Parity settings saved"); onClose(); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
   });
@@ -43,6 +43,14 @@ function SettingsDialog({ plan, onClose }: { plan: MigrationPlan; onClose: () =>
             <div><Label htmlFor="par-new">New app URL</Label><Input id="par-new" value={form.new_url} onChange={(e) => set("new_url", e.target.value)} placeholder="http://localhost:5090" />
               <p className="text-[11.5px] text-muted-foreground">Replays only go to this machine or to hosts in PARITY_ALLOWED_HOSTS{s && s.allowed_hosts.length ? ` (${s.allowed_hosts.join(", ")})` : ""}.</p></div>
             <div><Label htmlFor="par-th">Green at (% of a route's requests the same)</Label><Input id="par-th" type="number" min={50} max={100} value={form.threshold} onChange={(e) => set("threshold", e.target.value)} className="w-28" /></div>
+            <div className="flex flex-wrap gap-4">
+              <div><Label htmlFor="par-wf">Web Forms pages</Label>
+                <select id="par-wf" value={form.webforms} onChange={(e) => set("webforms", e.target.value)} className="block h-8 rounded-lg border border-input bg-background px-2 text-[12.5px]">
+                  <option value="auto">When the old page is Web Forms</option><option value="on">Always</option><option value="off">Never</option></select>
+                <p className="max-w-[330px] text-[11.5px] text-muted-foreground">Leaves out ViewState and the other hidden fields, WebResource.axd and postback scripts, generated ids and ctl00$ name prefixes before comparing.</p></div>
+              <div><Label htmlFor="par-vt">Screenshot tolerance (% of pixels)</Label><Input id="par-vt" type="number" min={0} max={50} step={0.1} value={form.visual_tolerance} onChange={(e) => set("visual_tolerance", e.target.value)} className="w-28" />
+                <p className="max-w-[260px] text-[11.5px] text-muted-foreground">A screenshot comparison passes when no more than this share of the page changed.</p></div>
+            </div>
             {area("compare_headers", "Headers to compare", "Other headers (Date, Server, cookies…) are ignored. Location is compared without its host.")}
             {area("body_patterns", "Values to ignore in bodies", "Regular expressions replaced by a placeholder on both sides before comparing: GUIDs, timestamps and dates by default. Add your app's random or time-based values here.")}
             {area("ignore_json_paths", "JSON paths to ignore", "For example $.traceId or $.items[].updatedAt.")}
@@ -84,6 +92,11 @@ function RouteResults({ plan, replay, route, label, onClose }: { plan: Migration
                 <li key={i}><span className="font-medium">{CHECK[d.check] ?? d.check}:</span> {d.detail}
                   {d.diff && <pre className="mt-1 max-h-[260px] overflow-auto rounded-md bg-secondary/50 p-2 font-mono text-[11px]">{d.diff.split("\n").map((l, j) => <div key={j} className={l.startsWith("+") ? "text-emerald-700" : l.startsWith("-") ? "text-red-700" : ""}>{l}</div>)}</pre>}</li>))}</ul>
                 : <p className="text-emerald-700">Same answer from both apps after normalisation.</p>}
+              {r.screens && <div>
+                <p className="font-medium">Screenshots{r.visual?.changed_pct != null ? `: ${r.visual.changed_pct}% of pixels differ` : ""}</p>
+                <div className="mt-1 grid gap-2 sm:grid-cols-3">{(["old", "new", "diff"] as const).map((k) => r.screens![k] && (
+                  <a key={k} href={r.screens![k]} target="_blank" rel="noreferrer" className="block"><div className="text-[11.5px] text-muted-foreground">{k === "diff" ? "Changes in red" : k === "old" ? "Old" : "New"}</div>
+                    <img src={r.screens![k]} alt={`${k} screenshot`} className="max-h-[360px] w-full rounded-md border border-border object-cover object-top" /></a>))}</div></div>}
               <div className="flex flex-col gap-3 lg:flex-row"><Side title="Old" s={r.old} /><Side title="New" s={r.new} /></div>
             </>}
           </div>
@@ -103,9 +116,12 @@ export function ParityReplays({ plan, canEdit }: { plan: MigrationPlan; canEdit:
     refetchInterval: (q) => (live(q.state.data) ? 1500 : false) });
   const [settings, setSettings] = useState(false);
   const [unsafe, setUnsafe] = useState(false);
+  const [shots, setShots] = useState(false);
+  const ps = useQuery({ queryKey: ["migration", "parity-settings", plan.id], queryFn: () => api<ParitySettings>(`/migration/plans/${plan.id}/parity/settings`) });
+  const canShoot = !!ps.data?.screenshots && !!ps.data?.old_url;
   const [route, setRoute] = useState<{ id: string; label: string } | null>(null);
   const go = useMutation({
-    mutationFn: () => api<ParityReplay>(`/migration/plans/${plan.id}/parity/replays`, { body: { include_unsafe: unsafe } }),
+    mutationFn: () => api<ParityReplay>(`/migration/plans/${plan.id}/parity/replays`, { body: { include_unsafe: unsafe, screenshots: shots && canShoot } }),
     onSuccess: (r) => { setPicked(r.id); qc.invalidateQueries({ queryKey: ["migration", "replays", plan.id] }); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not start the replay"),
   });
@@ -115,11 +131,13 @@ export function ParityReplays({ plan, canEdit }: { plan: MigrationPlan; canEdit:
     <Card className="p-4">
       <div className="flex flex-wrap items-start gap-2">
         <div><h2 className="flex items-center gap-1.5 font-semibold"><GitCompare className="h-4 w-4" /> Replay and compare</h2>
-          <p className="max-w-[760px] text-[12.5px] text-muted-foreground">Sends each recorded old-app request to the old and the new app in the test environment and compares status, key headers, the body (HTML as tags and text, JSON as data) and the SQL each side used. A route is green when enough of its requests give the same answer. Only GET, HEAD and OPTIONS are replayed unless you allow others.</p></div>
+          <p className="max-w-[760px] text-[12.5px] text-muted-foreground">Sends each recorded old-app request to the old and the new app in the test environment and compares status, key headers, the body (HTML as tags and text, Web Forms plumbing left out, JSON as data) and the SQL each side used, and optionally screenshots of each page. A route is green when enough of its requests give the same answer. Only GET, HEAD and OPTIONS are replayed unless you allow others.</p></div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => setSettings(true)} disabled={!canEdit}><Settings2 /> Settings</Button>
           {canEdit && <>
             <label className="flex items-center gap-1.5 text-[12.5px]"><input type="checkbox" checked={unsafe} onChange={(e) => setUnsafe(e.target.checked)} /> Also POST, PUT, DELETE</label>
+            <label className="flex items-center gap-1.5 text-[12.5px]" title={canShoot ? "Draw each GET page in both apps with a headless browser and compare the pictures (a few seconds per page, up to 40 pages)." : ps.data?.screenshots ? "Set the old app's URL in Settings first." : "No browser for screenshots on the server (Playwright, Edge or Chrome)."}>
+              <input type="checkbox" checked={shots && canShoot} disabled={!canShoot} onChange={(e) => setShots(e.target.checked)} /> Compare screenshots</label>
             <Button onClick={() => go.mutate()} disabled={busy || go.isPending}><Play /> {busy ? "Replaying…" : "Replay"}</Button></>}
         </div>
       </div>
